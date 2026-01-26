@@ -11,19 +11,19 @@ https://github.com/user-attachments/assets/f12479b1-5313-40b8-a8ac-8794449105e7
 ## Algorithm Visualizations
 
 ### Bubble Sort
-<img width="1196" height="863" alt="Bubble Sort" src="https://github.com/user-attachments/assets/d0890b71-0cf3-4524-852b-1460731cac60" />
+![Bubble Sort](img/bubble-sort.png)
 
 ### Insertion Sort
-<img width="1196" height="862" alt="Insertion Sort" src="https://github.com/user-attachments/assets/3efada78-2c30-4170-8ea4-e0770952a4e0" />
+![Insertion Sort](img/insertion-sort.png)
 
 ### Merge Sort
-<img width="1198" height="870" alt="Merge Sort" src="https://github.com/user-attachments/assets/b39540ec-da03-49f7-83c7-a479b16e32f0" />
+![Merge Sort](img/merge-sort.png)
 
 ### Quick Sort
-<img width="1192" height="869" alt="Quick Sort" src="https://github.com/user-attachments/assets/d429b449-798e-4d88-b59a-f573cc720f6b" />
+![Quick Sort](img/quick-sort.png)
 
 ### CSV Export
-<img width="1191" height="873" alt="CSV Export" src="https://github.com/user-attachments/assets/6da7494c-9210-465f-bb83-a0428e118929" />
+![CSV Export](img/csv-export.png)
 
 
 ## Feature Highlights
