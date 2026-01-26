@@ -1,4 +1,4 @@
-# 🧩 Sorting Algorithm Visualizer
+# Sorting Algorithm Visualizer
 
 A PyQt6 desktop playground for exploring classic sorting algorithms through deterministic, step-by-step animation. Every frame comes from a concrete `Step` object emitted by the algorithm, making runs reproducible, exportable, and easy to replay for teaching or research.
 
