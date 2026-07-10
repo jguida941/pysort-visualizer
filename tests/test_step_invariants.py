@@ -27,15 +27,15 @@ def _apply_step_in_place(state: list[int], step: Step) -> None:
         before = (state[i], state[j])
         assert before == tuple(step.payload), "swap payload mismatch"
         state[i], state[j] = state[j], state[i]
-    elif op in {"set", "shift"}:
+    elif op in {"set", "shift", "write"}:
         (k,) = idx
         payload = step.payload
-        assert isinstance(payload, int), "set/shift payload must be int"
+        assert isinstance(payload, int), "set/shift/write payload must be int"
         state[k] = payload
     elif op == "merge_compare":
         assert isinstance(step.payload, int), "merge_compare payload must be int"
-    elif op in {"key", "compare", "pivot", "merge_mark", "confirm"}:
-        # Visual-only operations; no mutation required.
+    elif op in {"key", "compare", "pivot", "merge_mark", "confirm", "note"}:
+        # Visual-only / narration operations; no mutation required.
         pass
     else:
         raise AssertionError(f"Unknown step op: {op}")
@@ -51,10 +51,10 @@ def _verify_structural_invariants(step: Step, size: int, algo_name: str) -> None
         i, j = step.indices
         assert i != j, "swap should involve distinct indices"
         assert isinstance(step.payload, tuple) and len(step.payload) == 2
-    elif step.op in {"set", "shift"}:
+    elif step.op in {"set", "shift", "write"}:
         assert len(step.indices) == 1
         _assert_indices_in_bounds(step.indices, size)
-        assert isinstance(step.payload, int), "set/shift require int payload"
+        assert isinstance(step.payload, int), "set/shift/write require int payload"
     elif step.op == "merge_compare":
         assert len(step.indices) == 2
         _assert_indices_in_bounds(step.indices, size)
@@ -72,6 +72,9 @@ def _verify_structural_invariants(step: Step, size: int, algo_name: str) -> None
         if step.indices:
             _assert_indices_in_bounds(step.indices, size)
             assert isinstance(step.payload, int), "key highlight should carry int payload"
+    elif step.op == "note":
+        # Narration-only marker (e.g. counting-sort fallback tag); no state change.
+        assert len(step.indices) == 0, "note carries no indices"
     else:
         pytest.fail(f"Unhandled operation '{step.op}' from algorithm {algo_name}")
 

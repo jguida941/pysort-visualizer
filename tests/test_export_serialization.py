@@ -28,7 +28,7 @@ def bubble_visualizer(qapp: QApplication) -> VisualizerBundle:  # noqa: F811 - s
 
     visualizer._array = working
     visualizer._steps = steps
-    visualizer._checkpoints = [(0, list(original), 0, 0)]
+    visualizer._checkpoints = [(0, list(original), 0, 0, 0)]
     visualizer._current_preset = "random"
     visualizer._current_seed = 99
 
@@ -72,14 +72,39 @@ def test_export_csv_creates_rows(bubble_visualizer: VisualizerBundle, tmp_path: 
 def test_benchmark_dataset_returns_entries(
     bubble_visualizer: VisualizerBundle,
 ) -> None:
-    visualizer, original, _steps = bubble_visualizer
-    rows = visualizer._benchmark_dataset(list(original), "random", 101, 0)
+    visualizer, original, steps = bubble_visualizer
+
+    # Populate the benchmark snapshot the way a completed run would, then exercise
+    # the real row-construction API (_collect_benchmark_rows -> get_last_run_benchmark_row).
+    # Distinct sentinel counts prove each metric lands under its own column.
+    visualizer._benchmark_last_snapshot = {
+        "dataset": list(original),
+        "run": 0,
+        "preset": "random",
+        "seed": 101,
+        "steps": len(steps),
+        "comparisons": 11,
+        "swaps": 7,
+        "writes": 3,
+        "logical_seconds": 0.0,
+        "wall_seconds": 0.0,
+        "sorted": True,
+        "error": "",
+    }
+
+    rows = visualizer._collect_benchmark_rows()
     assert rows, "Benchmark returned no rows"
     first_row = rows[0]
-    # algo, run, preset, seed, n, steps, comparisons, swaps, duration_cpu_ms, duration_visual_ms, sorted, error
-    assert len(first_row) == 12
-    assert first_row[0] == "Bubble Sort"
-    assert first_row[2] == "random"
-    assert first_row[3] in ("", "101", 101)
-    assert first_row[10] in (0, 1)
-    assert first_row[11] == ""
+
+    header = AlgorithmVisualizerBase.BENCHMARK_COLUMNS
+    # Current schema: writes must sit immediately after swaps.
+    assert header.index("writes") == header.index("swaps") + 1
+    assert len(first_row) == len(header)
+    assert first_row[header.index("algo")] == "Bubble Sort"
+    assert first_row[header.index("preset")] == "random"
+    assert first_row[header.index("seed")] in ("", 101)
+    assert first_row[header.index("comparisons")] == 11
+    assert first_row[header.index("swaps")] == 7
+    assert first_row[header.index("writes")] == 3
+    assert first_row[header.index("sorted")] in (0, 1)
+    assert first_row[header.index("error")] == ""

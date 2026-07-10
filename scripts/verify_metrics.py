@@ -16,14 +16,12 @@ from __future__ import annotations
 import argparse
 import csv
 import random
-from collections import Counter
 from pathlib import Path
-from typing import Iterable
 
 from app.algos.registry import REGISTRY, load_all_algorithms
+from app.core.metrics import count_inversions, measure_algorithm
 from app.core.step import Step
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_presets
-
 
 # Mirror the benchmark header so CSV output aligns with the UI export.
 BENCHMARK_COLUMNS = [
@@ -36,70 +34,13 @@ BENCHMARK_COLUMNS = [
     "steps",
     "comparisons",
     "swaps",
+    "writes",
     "duration_cpu_ms",
     "duration_visual_ms",
     "duration_wall_ms",
     "sorted",
     "error",
 ]
-
-
-def count_inversions(data: list[int]) -> int:
-    """Return the inversion count using a mergesort accumulator."""
-
-    def merge_sort(arr: list[int]) -> tuple[list[int], int]:
-        if len(arr) <= 1:
-            return arr[:], 0
-        mid = len(arr) // 2
-        left, inv_left = merge_sort(arr[:mid])
-        right, inv_right = merge_sort(arr[mid:])
-        merged: list[int] = []
-        i = j = 0
-        inversions = inv_left + inv_right
-        while i < len(left) and j < len(right):
-            if left[i] <= right[j]:
-                merged.append(left[i])
-                i += 1
-            else:
-                merged.append(right[j])
-                inversions += len(left) - i
-                j += 1
-        merged.extend(left[i:])
-        merged.extend(right[j:])
-        return merged, inversions
-
-    return merge_sort(list(data))[1]
-
-
-def measure_algorithm(steps: Iterable[Step]) -> dict[str, int]:
-    """Count comparisons, swaps, write operations, etc., from a step sequence."""
-    comparisons = swaps = confirms = writes = non_adjacent_swaps = 0
-    op_counts: Counter[str] = Counter()
-    total = 0
-    for step in steps:
-        total += 1
-        op_counts[step.op] += 1
-        if step.op in {"compare", "merge_compare"}:
-            comparisons += 1
-        elif step.op == "swap":
-            swaps += 1
-            if len(step.indices) >= 2:
-                i, j = step.indices[:2]
-                if abs(i - j) != 1:
-                    non_adjacent_swaps += 1
-        elif step.op in {"set", "shift"}:
-            writes += 1
-        elif step.op == "confirm":
-            confirms += 1
-    return {
-        "total": total,
-        "comparisons": comparisons,
-        "swaps": swaps,
-        "non_adjacent_swaps": non_adjacent_swaps,
-        "writes": writes,
-        "confirms": confirms,
-        "op_counts": op_counts,
-    }
 
 
 def run_verification(
@@ -191,7 +132,6 @@ def write_csv(rows: list[dict[str, object]], path: Path) -> None:
         "duplicates",
         "inversions",
         "confirms",
-        "writes",
         "non_adjacent_swaps",
         "op_counts",
     ]
@@ -236,10 +176,7 @@ def main() -> None:
         return
 
     presets = args.preset
-    if args.seed:
-        seeds = args.seed
-    else:
-        seeds = [args.start_seed + i for i in range(args.runs)]
+    seeds = args.seed or [args.start_seed + i for i in range(args.runs)]
 
     all_rows: list[dict[str, object]] = []
     for preset in presets:

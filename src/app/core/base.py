@@ -466,7 +466,11 @@ class VisualizationCanvas(QWidget):
                 f"Algo: {metrics.get('algo','')}",
                 preset_line,
                 f"n={len(arr) if arr else 0} | FPS={metrics.get('fps', 0)}",
-                f"Compare={metrics.get('comparisons', 0)} | Swaps={metrics.get('swaps', 0)}",
+                (
+                    f"Compare={metrics.get('comparisons', 0)} "
+                    f"| Swaps={metrics.get('swaps', 0)} "
+                    f"| Writes={metrics.get('writes', 0)}"
+                ),
                 (
                     f"Steps={metrics.get('step_idx', 0)}/{metrics.get('total_steps','?')} "
                     f"| Time={logical_elapsed:.2f}s"
@@ -521,6 +525,7 @@ class AlgorithmVisualizerBase(QWidget):
         "steps",
         "comparisons",
         "swaps",
+        "writes",
         "duration_cpu_ms",
         "duration_visual_ms",
         "duration_wall_ms",
@@ -585,8 +590,8 @@ class AlgorithmVisualizerBase(QWidget):
         self._initial_array: list[int] = []
         self._step_source: Iterator[Step] | None = None
         self._steps: list[Step] = []
-        # checkpoint now stores: (step_idx, snapshot_array, comparisons, swaps)
-        self._checkpoints: list[tuple[int, list[int], int, int]] = []
+        # checkpoint now stores: (step_idx, snapshot_array, comparisons, swaps, writes)
+        self._checkpoints: list[tuple[int, list[int], int, int, int]] = []
         self._confirm_progress: int = -1
 
         # viz state
@@ -603,6 +608,7 @@ class AlgorithmVisualizerBase(QWidget):
         # metrics
         self._comparisons = 0
         self._swaps = 0
+        self._writes = 0
         self._step_idx = 0
         self._narration_default = ""
         self._shortcuts: list[QShortcut] = []
@@ -1364,6 +1370,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
                 "algo": self.title,
                 "comparisons": self._comparisons,
                 "swaps": self._swaps,
+                "writes": self._writes,
                 "fps": self.sld_fps.value(),
                 "step_idx": self._step_idx,
                 "total_steps": total_steps,
@@ -1399,6 +1406,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
         self._confirm_indices = tuple()
         self._comparisons = 0
         self._swaps = 0
+        self._writes = 0
         self._steps.clear()
         self._checkpoints.clear()
         self._step_idx = 0
@@ -1413,7 +1421,9 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
 
     def _append_checkpoint(self, step_idx: int) -> None:
         # store array snapshot and metrics
-        self._checkpoints.append((step_idx, list(self._array), self._comparisons, self._swaps))
+        self._checkpoints.append(
+            (step_idx, list(self._array), self._comparisons, self._swaps, self._writes)
+        )
 
     # ---------- controls
 
@@ -1765,6 +1775,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
             steps_snapshot,
             snapshot.get("comparisons", 0),
             snapshot.get("swaps", 0),
+            snapshot.get("writes", 0),
             f"{cpu_ms:.3f}",
             f"{logical_ms:.3f}",
             f"{wall_ms:.3f}",
@@ -1779,6 +1790,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
     ) -> dict[str, Any]:
         comparisons = 0
         swaps = 0
+        writes = 0
         steps = 0
         start = time.perf_counter()
         error: str | None = None
@@ -1789,6 +1801,8 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
                     comparisons += 1
                 elif step.op == "swap":
                     swaps += 1
+                elif step.op in {"set", "shift", "write"}:
+                    writes += 1
         except Exception as exc:  # pragma: no cover - surfaced in benchmark CSV
             error = str(exc)
         duration = time.perf_counter() - start
@@ -1796,6 +1810,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
             "steps": steps,
             "comparisons": comparisons,
             "swaps": swaps,
+            "writes": writes,
             "duration_s": duration,
             "sorted": dataset == expected,
             "error": error or "",
@@ -1857,6 +1872,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
             "steps": len(self._steps),
             "comparisons": self._comparisons,
             "swaps": self._swaps,
+            "writes": self._writes,
             "logical_seconds": logical_seconds,
             "wall_seconds": wall_seconds,
             "sorted": sorted_flag,
@@ -1865,9 +1881,16 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
         self._benchmark_pending_run = None
 
     def _start_finish_animation(self) -> None:
-        self.txt_log.append(f"Finished. Comparisons={self._comparisons}, Swaps={self._swaps}")
+        self.txt_log.append(
+            f"Finished. Comparisons={self._comparisons}, "
+            f"Swaps={self._swaps}, Writes={self._writes}"
+        )
         LOGGER.info(
-            "Finished algo=%s comps=%d swaps=%d", self.title, self._comparisons, self._swaps
+            "Finished algo=%s comps=%d swaps=%d writes=%d",
+            self.title,
+            self._comparisons,
+            self._swaps,
+            self._writes,
         )
         if not self._external_total_steps:
             self._external_total_steps = len(self._steps)
@@ -1946,6 +1969,7 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
             payload = step.payload
             if not isinstance(payload, int):
                 raise ValueError("set step requires int payload")
+            self._writes += 1
             self._array[k] = payload
             self._highlights["merge"] = (k,)
             self._highlights["shift"] = ()
@@ -1954,9 +1978,23 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
             payload = step.payload
             if not isinstance(payload, int):
                 raise ValueError("shift step requires int payload")
+            self._writes += 1
             self._array[k] = payload
             self._highlights["shift"] = (k,)
             self._highlights["merge"] = ()
+        elif op == "write":
+            k = idx[0]
+            payload = step.payload
+            if not isinstance(payload, int):
+                raise ValueError("write step requires int payload")
+            self._writes += 1
+            self._array[k] = payload
+            # mirror `set` highlight state so the canvas highlights the write
+            self._highlights["merge"] = (k,)
+            self._highlights["shift"] = ()
+        elif op == "note":
+            # narration-only marker: no array mutation, no highlight change
+            pass
         elif op == "key":
             self._highlights["key"] = idx
         elif op == "confirm":
@@ -2000,16 +2038,23 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
         target_idx = max(0, min(len(self._steps), target_idx))
 
         # find nearest checkpoint <= target_idx and restore array + metrics
-        ck_idx, ck_arr, ck_comps, ck_swaps = 0, list(self._initial_array), 0, 0
-        for s_idx, snap, comps, swaps in self._checkpoints:
+        ck_idx, ck_arr, ck_comps, ck_swaps, ck_writes = 0, list(self._initial_array), 0, 0, 0
+        for s_idx, snap, comps, swaps, writes in self._checkpoints:
             if s_idx <= target_idx:
-                ck_idx, ck_arr, ck_comps, ck_swaps = s_idx, list(snap), comps, swaps
+                ck_idx, ck_arr, ck_comps, ck_swaps, ck_writes = (
+                    s_idx,
+                    list(snap),
+                    comps,
+                    swaps,
+                    writes,
+                )
             else:
                 break
 
         self._array = ck_arr
         self._comparisons = ck_comps
         self._swaps = ck_swaps
+        self._writes = ck_writes
         self._confirm_indices = tuple()
         self._confirm_progress = -1
         self._highlights = {
@@ -2146,6 +2191,11 @@ QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none;
             if op == "shift":
                 k = idx[0]
                 return f"Shifting {payload} into index {k}."
+            if op == "write":
+                k = idx[0]
+                return f"Writing {payload} at index {k}."
+            if op == "note":
+                return payload if isinstance(payload, str) else ""
             if op == "pivot":
                 p = idx[0]
                 return f"Selecting {safe_get(p)} at index {p} as the pivot."

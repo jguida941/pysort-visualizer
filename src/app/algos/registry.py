@@ -170,3 +170,55 @@ def load_all_algorithms() -> None:
     """
     for module in _ALGO_MODULES:
         import_module(module)
+
+
+def validate_registry() -> None:
+    """Validate the metadata of every algorithm in the live INFO registry.
+
+    Checks each registered :class:`AlgoInfo` for complete, well-formed metadata:
+
+    - ``name`` and ``description`` must be non-empty, non-whitespace strings.
+    - ``complexity`` must be a dict containing the keys ``best``, ``avg`` and
+      ``worst``, each mapping to a non-empty, non-whitespace string.
+    - ``notes`` must be a tuple whose every element is a non-empty,
+      non-whitespace string.
+
+    Every problem found across every algorithm is collected before raising --
+    validation does not stop at the first failure -- so the caller sees the full
+    list at once. Call :func:`load_all_algorithms` first so INFO is populated;
+    this function does not import anything itself and is not run at import time.
+
+    Raises:
+        ValueError: If any problems are found. The message lists every problem
+            on its own line, each prefixed with the offending algorithm key.
+    """
+    problems: list[str] = []
+    for key, info in INFO.items():
+        if not isinstance(info.name, str) or not info.name.strip():
+            problems.append(f"{key!r}: name is empty or whitespace")
+        if not isinstance(info.description, str) or not info.description.strip():
+            problems.append(f"{key!r}: description is empty or whitespace")
+
+        complexity = info.complexity
+        if not isinstance(complexity, dict):
+            problems.append(f"{key!r}: complexity must be a dict")
+        else:
+            for case in ("best", "avg", "worst"):
+                if case not in complexity:
+                    problems.append(f"{key!r}: complexity missing {case!r}")
+                elif not isinstance(complexity[case], str) or not complexity[case].strip():
+                    problems.append(f"{key!r}: complexity[{case!r}] is empty or whitespace")
+
+        notes = info.notes
+        if not isinstance(notes, tuple):
+            problems.append(f"{key!r}: notes must be a tuple")
+        else:
+            for idx, note in enumerate(notes):
+                if not isinstance(note, str) or not note.strip():
+                    problems.append(f"{key!r}: notes[{idx}] is empty or whitespace")
+
+    if problems:
+        raise ValueError(
+            "Registry validation failed with "
+            f"{len(problems)} problem(s):\n" + "\n".join(problems)
+        )
