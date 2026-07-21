@@ -132,3 +132,31 @@ def test_marquee_pipeline_sorts_seeded_values(qapp: QApplication) -> None:
         marquee._apply_step(step)
     assert marquee._values == sorted(initial)
     assert marquee._values == sorted(range(1, 41))
+
+
+def test_marquee_interpreter_mirrors_base_every_step(qapp: QApplication) -> None:
+    """Differential proof of step-accurate mirroring (Wave-2 review finding).
+
+    ``AlgorithmVisualizerBase._apply_step`` is the authoritative step
+    interpreter (exercised by the replay/determinism suites). The marquee's
+    mini-interpreter must produce the identical array after EVERY step of the
+    same stream — not merely a sorted final array.
+    """
+    from app.algos.registry import INFO
+    from app.core.base import AlgorithmVisualizerBase, VizConfig
+
+    values = [9, 1, 8, 2, 7, 3, 6, 4, 5, 5, 0]  # includes a duplicate
+    info = INFO["Insertion Sort"]
+    viz = AlgorithmVisualizerBase(info, REGISTRY[info.name], VizConfig())
+    viz._array = list(values)
+
+    marquee = SortingMarquee(get_theme("midnight"))
+    marquee._values = list(values)
+
+    for idx, step in enumerate(REGISTRY["Insertion Sort"](list(values))):
+        viz._apply_step(step)
+        marquee._apply_step(step)
+        assert marquee._values == viz._array, (
+            f"marquee diverged from base interpreter at step {idx} ({step.op})"
+        )
+    assert marquee._values == sorted(values)

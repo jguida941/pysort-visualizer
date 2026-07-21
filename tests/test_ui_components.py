@@ -116,6 +116,44 @@ class TestCompareTheme:
         # Check that theme-specific styles are applied
         assert "QWidget#compare_root" in stylesheet
 
+    def test_stylesheet_selector_hooks_complete(self):
+        """The unified sheet must carry every migrated/contract selector hook in
+        BOTH themes (Wave-2 review finding: token asserts alone would pass with
+        hooks missing)."""
+        # Compare-mode selectors migrated from the old compare_theme QSS
+        # (deterministic rule: every objectName selector that lives in
+        # ui_compare/window.py), plus the Wave-2 contract hooks.
+        migrated = [
+            "#compare_root",
+            "#compare_card",
+            "#controls_container",
+            "#control_label",
+            "#compare_hint",
+            "#compare_pane_title",
+            "#dataset_card",
+            "#transport_card",
+            "#compare_pane_container",
+            "#generate_button",
+            "#transport_button",
+        ]
+        single_hooks = [
+            "#primary",
+            "#icon_button",
+            "#caption",
+            "#heading",
+            "#legend",
+            "#narrationLabel",
+        ]
+        contract = ["QToolTip", 'QFrame#modeCard[hover="true"]', "QDialog", "QMessageBox"]
+        retired = ["#algorithm_details_card", "#detail_heading", "#detail_subheading"]
+
+        for literal in ("dark", "high-contrast"):
+            sheet = generate_compare_stylesheet(literal)
+            for selector in migrated + single_hooks + contract:
+                assert selector in sheet, f"{selector} missing from {literal} sheet"
+            for selector in retired:  # flip_card-only, retired from the sheet
+                assert selector not in sheet, f"{selector} should be retired ({literal})"
+
 
 class TestDesignSystem:
     """Test design system constants and helper functions."""
@@ -184,10 +222,18 @@ class TestVisualizationCanvas:
 
         # VizConfig visual defaults derive from the MIDNIGHT Theme tokens
         assert config.bar_color == MIDNIGHT.bar
+        assert config.bar_outline == MIDNIGHT.bar_outline
         assert config.cmp_color == MIDNIGHT.op_compare
         assert config.swap_color == MIDNIGHT.op_swap
         assert config.pivot_color == MIDNIGHT.op_pivot
         assert config.hud_color == MIDNIGHT.hud_text
+
+        # ...and both THEME_PRESETS re-tint the outline per theme, so paper
+        # mode never draws midnight outlines (Wave-2 review finding).
+        from app.core.base import THEME_PRESETS
+
+        assert THEME_PRESETS["dark"]["cfg"]["bar_outline"] == MIDNIGHT.bar_outline
+        assert THEME_PRESETS["high-contrast"]["cfg"]["bar_outline"] == PAPER.bar_outline
 
     def test_canvas_color_contrast(self):
         """Test that colors have sufficient contrast against background."""

@@ -110,6 +110,7 @@ THEME_PRESETS: dict[str, dict[str, dict[str, str]]] = {
         "cfg": {
             "bg_color": MIDNIGHT.viz_bg,
             "bar_color": MIDNIGHT.bar,
+            "bar_outline": MIDNIGHT.bar_outline,
             "cmp_color": MIDNIGHT.op_compare,
             "swap_color": MIDNIGHT.op_swap,
             "pivot_color": MIDNIGHT.op_pivot,
@@ -129,6 +130,7 @@ THEME_PRESETS: dict[str, dict[str, dict[str, str]]] = {
         "cfg": {
             "bg_color": PAPER.viz_bg,
             "bar_color": PAPER.bar,
+            "bar_outline": PAPER.bar_outline,
             "cmp_color": PAPER.op_compare,
             "swap_color": PAPER.op_swap,
             "pivot_color": PAPER.op_pivot,
@@ -237,6 +239,7 @@ class VizConfig:
     padding_px: int = 10
     bg_color: str = MIDNIGHT.viz_bg
     bar_color: str = MIDNIGHT.bar
+    bar_outline: str = MIDNIGHT.bar_outline
     cmp_color: str = MIDNIGHT.op_compare
     swap_color: str = MIDNIGHT.op_swap
     pivot_color: str = MIDNIGHT.op_pivot
@@ -315,7 +318,7 @@ class VisualizationCanvas(QWidget):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(self._cfg.bg_color))
 
-        pen = QPen(QColor("#0d0f14"))
+        pen = QPen(QColor(self._cfg.bar_outline))
         pen.setCosmetic(True)
         painter.setPen(pen)
 
