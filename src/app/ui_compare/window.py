@@ -11,6 +11,7 @@ from pathlib import Path
 from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -36,12 +37,10 @@ from app.algos.registry import INFO, REGISTRY, load_all_algorithms
 from app.core.base import AlgorithmVisualizerBase
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_presets
 from app.ui_compare.controller import CompareController
-from app.ui_compare.compare_theme import apply_compare_theme
 from app.ui_shared.constants import APP_NAME, ORG_NAME
+from app.ui_shared.design_system import SPACING, theme_for_settings
 from app.ui_shared.pane import Pane
-from app.ui_shared.theme import apply_global_tooltip_theme
-from app.ui_shared.design_system import SPACING, COLORS
-from app.ui_shared.professional_theme import generate_stylesheet as generate_base_stylesheet
+from app.ui_shared.professional_theme import apply_app_theme
 
 load_all_algorithms()
 
@@ -959,7 +958,6 @@ class CompareView(QWidget):
         dialog.setDefaultSuffix("csv")
         dialog.selectFile("compare_benchmark.csv")
         dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
-        dialog.setStyleSheet(generate_base_stylesheet())
 
         if dialog.exec() != QFileDialog.DialogCode.Accepted:
             return None
@@ -996,34 +994,36 @@ class CompareView(QWidget):
         box.setStandardButtons(buttons)
         if default is not None:
             box.setDefaultButton(default)
-        box.setStyleSheet(generate_base_stylesheet())
         return box.exec()
 
     def apply_theme(self, theme: str) -> None:
+        # Widget-level styling is owned by the app-wide sheet (apply_app_theme);
+        # here we only propagate the legacy theme key to the pane visualizers.
         self._apply_theme_to_panes(theme)
-        apply_compare_theme(self, theme)
 
     def _error(self, message: str) -> None:
         QMessageBox.critical(self, "Compare Mode", message)
 
 
 class CompareWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, *, on_home: Callable[[], None] | None = None) -> None:
         super().__init__()
+        self._on_home = on_home
         self._settings = QSettings(ORG_NAME, APP_NAME)
         self.setWindowTitle("Compare Algorithms")
         self.resize(1280, 860)
         self._view = CompareView()
         self.setCentralWidget(self._view)
 
-        # Initialize focus tracking
-        self._focused_pane = "left"  # Default to left pane
-        self._setup_focus_management()
-
         theme = self._settings.value("ui/theme", "dark")
         if isinstance(theme, bytes):
             theme = theme.decode()
         self.current_theme = theme if theme in {"dark", "high-contrast"} else "dark"
+
+        # Initialize focus tracking (needs current_theme for the accent border)
+        self._focused_pane = "left"  # Default to left pane
+        self._setup_focus_management()
+
         self.apply_theme(self.current_theme)
         self._build_menu()
 
@@ -1034,6 +1034,12 @@ class CompareWindow(QMainWindow):
         view_menu = menu_bar.addMenu("&View")
         if view_menu is None:
             return
+        if self._on_home is not None:
+            home_action = QAction("Home", self)
+            home_action.setStatusTip("Return to the launcher")
+            home_action.triggered.connect(self._go_home)
+            view_menu.addAction(home_action)
+            view_menu.addSeparator()
         self.theme_action = QAction("High Contrast Mode", self)
         self.theme_action.setCheckable(True)
         self.theme_action.setChecked(self.current_theme == "high-contrast")
@@ -1041,10 +1047,17 @@ class CompareWindow(QMainWindow):
         self.theme_action.toggled.connect(self._on_theme_toggled)
         view_menu.addAction(self.theme_action)
 
+    def _go_home(self) -> None:
+        if self._on_home is not None:
+            self._on_home()
+        self.close()
+
     def apply_theme(self, theme: str) -> None:
         self.current_theme = theme if theme in {"dark", "high-contrast"} else "dark"
         self._settings.setValue("ui/theme", self.current_theme)
-        apply_global_tooltip_theme(self.current_theme)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_app_theme(app, theme_for_settings(self.current_theme))
         self._view.apply_theme(self.current_theme)
 
         if hasattr(self, "theme_action"):
@@ -1097,13 +1110,16 @@ class CompareWindow(QMainWindow):
         if not hasattr(self._view, "_left") or not hasattr(self._view, "_right"):
             return
 
-        # Add visual border to focused pane
+        # Add visual border to focused pane (accent from the active theme token)
+        accent = theme_for_settings(self.current_theme).accent
+        active = f"border: 2px solid {accent};"
+        inactive = "border: 1px solid transparent;"
         if self._focused_pane == "left":
-            self._view._left.visualizer.setStyleSheet("border: 2px solid #0084ff;")
-            self._view._right.visualizer.setStyleSheet("border: 1px solid transparent;")
+            self._view._left.visualizer.setStyleSheet(active)
+            self._view._right.visualizer.setStyleSheet(inactive)
         else:
-            self._view._left.visualizer.setStyleSheet("border: 1px solid transparent;")
-            self._view._right.visualizer.setStyleSheet("border: 2px solid #0084ff;")
+            self._view._left.visualizer.setStyleSheet(inactive)
+            self._view._right.visualizer.setStyleSheet(active)
 
     def keyPressEvent(self, event) -> None:
         """Handle keyboard shortcuts for the focused pane."""

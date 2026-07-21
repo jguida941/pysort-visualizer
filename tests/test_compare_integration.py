@@ -185,13 +185,15 @@ class TestThemeApplication:
     def test_theme_consistency(self):
         """Test that theme is applied consistently."""
         from app.ui_compare.compare_theme import generate_compare_stylesheet
+        from app.ui_shared.design_system import MIDNIGHT, PAPER
 
         dark_stylesheet = generate_compare_stylesheet("dark")
         high_contrast_stylesheet = generate_compare_stylesheet("high-contrast")
 
-        # Dark and high contrast should have different background colors
-        assert "#0f1115" in dark_stylesheet  # Dark background
-        assert "#f8f9fa" in high_contrast_stylesheet  # Light background
+        # "dark"/"high-contrast" resolve to the midnight / paper Theme tokens
+        assert MIDNIGHT.bg in dark_stylesheet
+        assert PAPER.bg in high_contrast_stylesheet
+        assert MIDNIGHT.bg != PAPER.bg
 
         # Both should have consistent structure
         selectors = ["QWidget#compare_root", "QPushButton", "QComboBox", "QSlider"]

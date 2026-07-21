@@ -8,7 +8,7 @@ from PyQt6.QtTest import QTest
 
 from app.ui_compare.flip_card import FlipCard, AlgorithmDetailsCard
 from app.ui_compare.compare_theme import generate_compare_stylesheet
-from app.ui_shared.design_system import COLORS, SPACING, FONTS
+from app.ui_shared.design_system import COLORS, FONTS, MIDNIGHT, PAPER, SPACING
 
 
 @pytest.fixture(scope="session")
@@ -93,10 +93,10 @@ class TestCompareTheme:
         """Test dark theme stylesheet generation."""
         stylesheet = generate_compare_stylesheet("dark")
 
-        # Check that key colors are present
-        assert COLORS["bg_primary"] in stylesheet
-        assert COLORS["accent"] in stylesheet
-        assert COLORS["text_primary"] in stylesheet
+        # "dark" resolves to the midnight Theme -> assert its tokens (no hex literals)
+        assert MIDNIGHT.bg in stylesheet
+        assert MIDNIGHT.accent in stylesheet
+        assert MIDNIGHT.text in stylesheet
 
         # Check that important selectors are present
         assert "QWidget#compare_root" in stylesheet
@@ -108,10 +108,10 @@ class TestCompareTheme:
         """Test high contrast theme stylesheet generation."""
         stylesheet = generate_compare_stylesheet("high-contrast")
 
-        # Check that high contrast colors are present
-        assert "#f8f9fa" in stylesheet  # Light background
-        assert "#111827" in stylesheet  # Dark text
-        assert "#2563eb" in stylesheet  # Blue accent
+        # "high-contrast" resolves to the paper Theme -> assert its tokens
+        assert PAPER.bg in stylesheet  # light background
+        assert PAPER.text in stylesheet  # dark text
+        assert PAPER.accent in stylesheet  # accent
 
         # Check that theme-specific styles are applied
         assert "QWidget#compare_root" in stylesheet
@@ -182,12 +182,12 @@ class TestVisualizationCanvas:
 
         config = VizConfig()
 
-        # Test updated colors for better visibility
-        assert config.bar_color == "#4a9eff"
-        assert config.cmp_color == "#fbbf24"
-        assert config.swap_color == "#f87171"
-        assert config.pivot_color == "#4ade80"
-        assert config.hud_color == "#ffffff"
+        # VizConfig visual defaults derive from the MIDNIGHT Theme tokens
+        assert config.bar_color == MIDNIGHT.bar
+        assert config.cmp_color == MIDNIGHT.op_compare
+        assert config.swap_color == MIDNIGHT.op_swap
+        assert config.pivot_color == MIDNIGHT.op_pivot
+        assert config.hud_color == MIDNIGHT.hud_text
 
     def test_canvas_color_contrast(self):
         """Test that colors have sufficient contrast against background."""

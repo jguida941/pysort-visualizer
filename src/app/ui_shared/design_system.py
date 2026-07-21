@@ -4,6 +4,10 @@ This module defines all design tokens including colors, spacing, typography,
 and component specifications for a consistent, professional UI.
 """
 
+from __future__ import annotations
+
+from dataclasses import dataclass
+
 # ============================================================================
 # GRID SYSTEM - All spacing must be multiples of 8px
 # ============================================================================
@@ -38,39 +42,174 @@ DIMENSIONS = {
 }
 
 # ============================================================================
-# COLOR PALETTE - Professional dark theme
+# THEME TOKENS - Single source of truth for the whole application (Wave 2)
 # ============================================================================
+#
+# Flat, prefix-namespaced token bundle. Future domains extend with prefixed
+# fields (chart_*, code_*, ...) when their phase arrives; op_/viz_ are the
+# precedent. Radius 6/10 is an intentional new visual language (supersedes the
+# legacy 4px). Stored QSettings values remain "dark"/"high-contrast"; the
+# theme_for_settings() boundary maps them to the Theme instances below.
+
+
+@dataclass(frozen=True)
+class Theme:
+    name: str
+    is_dark: bool
+    bg: str
+    surface: str
+    surface_raised: str
+    border: str
+    border_subtle: str
+    border_strong: str
+    text: str
+    text_secondary: str
+    text_muted: str
+    text_inverse: str
+    accent: str
+    accent_hover: str
+    accent_active: str
+    success: str
+    warning: str
+    danger: str
+    viz_bg: str
+    bar: str
+    bar_outline: str
+    op_compare: str
+    op_swap: str
+    op_pivot: str
+    op_merge: str
+    op_key: str
+    op_shift: str
+    op_confirm: str
+    hud_text: str
+    radius_control: int = 6
+    radius_card: int = 10
+
+
+MIDNIGHT = Theme(
+    name="midnight",
+    is_dark=True,
+    bg="#0d1117",
+    surface="#161b22",
+    surface_raised="#1c2330",
+    border="#2d3648",
+    border_subtle="#232b3a",
+    border_strong="#3d4a63",
+    text="#e6edf3",
+    text_secondary="#9aa7b8",
+    text_muted="#6b7689",
+    text_inverse="#0d1117",
+    accent="#4a9eff",
+    accent_hover="#6bb1ff",
+    accent_active="#2d7dd8",
+    success="#3fb950",
+    warning="#d29922",
+    danger="#f85149",
+    viz_bg="#0d1117",
+    bar="#4a9eff",
+    bar_outline="#0d0f14",
+    op_compare="#fbbf24",
+    op_swap="#f87171",
+    op_pivot="#4ade80",
+    op_merge="#a78bfa",
+    op_key="#06b6d4",
+    op_shift="#fb923c",
+    op_confirm="#34d399",
+    hud_text="#e6edf3",
+)
+
+PAPER = Theme(
+    name="paper",
+    is_dark=False,
+    bg="#f6f8fa",
+    surface="#ffffff",
+    surface_raised="#eef1f5",
+    border="#d0d7de",
+    border_subtle="#e3e8ee",
+    border_strong="#afb8c1",
+    text="#1f2328",
+    text_secondary="#57606a",
+    text_muted="#8b949e",
+    text_inverse="#ffffff",
+    accent="#0969da",
+    accent_hover="#218bff",
+    accent_active="#0550ae",
+    success="#1a7f37",
+    warning="#9a6700",
+    danger="#cf222e",
+    viz_bg="#ffffff",
+    bar="#0969da",
+    bar_outline="#d0d7de",
+    op_compare="#bf8700",
+    op_swap="#cf222e",
+    op_pivot="#1a7f37",
+    op_merge="#8250df",
+    op_key="#0598bc",
+    op_shift="#bc4c00",
+    op_confirm="#1a7f37",
+    hud_text="#1f2328",
+)
+
+THEMES: dict[str, Theme] = {
+    "midnight": MIDNIGHT,
+    "paper": PAPER,
+}
+
+
+def get_theme(name: str) -> Theme:
+    """Return the Theme registered under ``name`` (fallback: MIDNIGHT)."""
+    return THEMES.get(name, MIDNIGHT)
+
+
+def theme_for_settings(value: str) -> Theme:
+    """Map a stored QSettings ``ui/theme`` literal to a Theme.
+
+    The single boundary between the legacy stored literals ("dark" /
+    "high-contrast") and the new Theme tokens. Unknown -> MIDNIGHT.
+    """
+    if value == "high-contrast":
+        return PAPER
+    return MIDNIGHT
+
+
+# ============================================================================
+# COLOR PALETTE - Legacy dict, re-pointed at MIDNIGHT tokens (back-compat)
+# ============================================================================
+# Kept working for remaining consumers (flip_card.py, tests). Values mirror
+# the MIDNIGHT Theme so there is a single source of truth. New code should use
+# get_theme()/theme_for_settings() and the Theme fields directly.
 
 COLORS = {
     # Background layers
-    "bg_primary": "#0f1115",  # Main background
-    "bg_secondary": "#1a1d23",  # Raised surfaces
-    "bg_tertiary": "#22252e",  # Elevated elements
+    "bg_primary": MIDNIGHT.bg,
+    "bg_secondary": MIDNIGHT.surface,
+    "bg_tertiary": MIDNIGHT.surface_raised,
     # Borders
-    "border_default": "#2a2e38",  # Default border
-    "border_subtle": "#1f2229",  # Subtle separation
-    "border_strong": "#363a45",  # Strong separation
-    "border_focus": "#4a9eff",  # Focus indicator
+    "border_default": MIDNIGHT.border,
+    "border_subtle": MIDNIGHT.border_subtle,
+    "border_strong": MIDNIGHT.border_strong,
+    "border_focus": MIDNIGHT.accent,
     # Text
-    "text_primary": "#ffffff",  # Primary text (pure white)
-    "text_secondary": "#c9d1d9",  # Secondary text (light gray)
-    "text_tertiary": "#8b949e",  # Disabled/hint text (medium gray)
-    "text_inverse": "#0f1115",  # Text on light backgrounds
+    "text_primary": MIDNIGHT.text,
+    "text_secondary": MIDNIGHT.text_secondary,
+    "text_tertiary": MIDNIGHT.text_muted,
+    "text_inverse": MIDNIGHT.text_inverse,
     # Interactive states
-    "accent": "#4a9eff",  # Primary accent
-    "accent_hover": "#6bb1ff",  # Hover state
-    "accent_active": "#2d7dd8",  # Active/pressed state
+    "accent": MIDNIGHT.accent,
+    "accent_hover": MIDNIGHT.accent_hover,
+    "accent_active": MIDNIGHT.accent_active,
     # Semantic colors
-    "success": "#4ade80",  # Success/complete
-    "warning": "#fbbf24",  # Warning
-    "error": "#f87171",  # Error
-    "info": "#60a5fa",  # Information
+    "success": MIDNIGHT.success,
+    "warning": MIDNIGHT.warning,
+    "error": MIDNIGHT.danger,
+    "info": MIDNIGHT.accent,
     # Visualization specific
-    "bar_default": "#6aa0ff",  # Default bar color
-    "bar_compare": "#ffe08a",  # Comparison highlight
-    "bar_swap": "#fa8072",  # Swap highlight
-    "bar_pivot": "#90ee90",  # Pivot element
-    "bar_complete": "#62d26f",  # Completed element
+    "bar_default": MIDNIGHT.bar,
+    "bar_compare": MIDNIGHT.op_compare,
+    "bar_swap": MIDNIGHT.op_swap,
+    "bar_pivot": MIDNIGHT.op_pivot,
+    "bar_complete": MIDNIGHT.op_confirm,
 }
 
 # ============================================================================
@@ -104,7 +243,8 @@ FONTS = {
 }
 
 # ============================================================================
-# SHADOWS - Subtle depth indication
+# SHADOWS / ANIMATIONS / Z_INDEX / BREAKPOINTS - reserved (not yet consumed by
+# the Wave-2 stylesheet; retained for future phases, do not delete).
 # ============================================================================
 
 SHADOWS = {

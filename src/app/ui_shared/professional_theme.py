@@ -1,42 +1,82 @@
-"""Professional theme stylesheet generator for PySort Visualizer."""
+"""Unified application stylesheet generator for PySort Visualizer.
 
-from .design_system import COLORS, DIMENSIONS, FONTS, SPACING
+This module owns the single QApplication-level stylesheet. ``apply_app_theme``
+is the ONLY place in the codebase that calls ``QApplication.setStyleSheet``;
+every window and dialog inherits from it.
+
+Compare-mode role mapping (folded here from the retired compare_theme palette):
+
+    bg_card        -> Theme.surface
+    bg_elevated    -> Theme.surface_raised
+    text_tertiary  -> Theme.text_muted
+    divider        -> Theme.border_subtle
+    text_inverse   -> Theme.text_inverse
+    accent_hover   -> Theme.accent_hover
+
+Any remaining compare role maps to the nearest Theme field.
+"""
+
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QApplication
+
+from .design_system import DIMENSIONS, FONTS, SPACING, Theme
 
 
-def generate_stylesheet() -> str:
-    """Generate the complete professional stylesheet."""
+def generate_stylesheet(theme: Theme) -> str:
+    """Generate the complete application stylesheet from a ``Theme``.
 
-    # Convert dimensions to strings
+    Fully parameterised from theme tokens - no hardcoded hex. Preserves the
+    single-mode selector hooks (#primary, #icon_button, #caption, #heading,
+    #legend, #narrationLabel), the compare-mode object-name selectors migrated
+    from compare_theme.py, and the launcher #modeCard contract.
+    """
     toolbar_h = DIMENSIONS["toolbar_height"]
     button_h = DIMENSIONS["button_height"]
     input_h = DIMENSIONS["input_height"]
-    radius = DIMENSIONS["border_radius"]
+    statusbar_h = DIMENSIONS["statusbar_height"]
+    scrollbar_w = DIMENSIONS["scrollbar_width"]
+    radius = theme.radius_control
+    radius_card = theme.radius_card
 
-    # Spacing values
     xs = SPACING["xs"]
     sm = SPACING["sm"]
     md = SPACING["md"]
 
-    stylesheet = f"""
-    /* ========================================================================
-       GLOBAL STYLES
-       ======================================================================== */
+    sans = FONTS["family"]["sans"]
+    mono = FONTS["family"]["mono"]
+    fs_xs = FONTS["size"]["xs"]
+    fs_sm = FONTS["size"]["sm"]
+    fs_md = FONTS["size"]["md"]
+    fs_lg = FONTS["size"]["lg"]
+    fw_medium = FONTS["weight"]["medium"]
+    fw_semibold = FONTS["weight"]["semibold"]
 
+    return f"""
+    /* ===================================================================
+       GLOBAL
+       =================================================================== */
     QWidget {{
-        color: {COLORS['text_primary']};
-        background-color: {COLORS['bg_primary']};
-        font-family: {FONTS['family']['sans']};
-        font-size: {FONTS['size']['md']}px;
+        color: {theme.text};
+        background-color: {theme.bg};
+        font-family: {sans};
+        font-size: {fs_md}px;
     }}
 
-    /* ========================================================================
-       TOOLBAR
-       ======================================================================== */
+    QToolTip {{
+        color: {theme.text};
+        background: {theme.surface_raised};
+        border: 1px solid {theme.accent};
+        padding: 4px 8px;
+    }}
 
+    /* ===================================================================
+       TOOLBAR
+       =================================================================== */
     QToolBar {{
-        background: {COLORS['bg_secondary']};
+        background: {theme.surface};
         border: none;
-        border-bottom: 1px solid {COLORS['border_default']};
+        border-bottom: 1px solid {theme.border};
         spacing: {sm}px;
         padding: {xs}px;
         min-height: {toolbar_h}px;
@@ -44,67 +84,66 @@ def generate_stylesheet() -> str:
     }}
 
     QToolBar::separator {{
-        background: {COLORS['border_default']};
+        background: {theme.border};
         width: 1px;
         margin: {xs}px {sm}px;
     }}
 
-    /* ========================================================================
-       BUTTONS - Compact and professional
-       ======================================================================== */
-
+    /* ===================================================================
+       BUTTONS
+       =================================================================== */
     QPushButton {{
         background: transparent;
-        border: 1px solid {COLORS['border_default']};
+        border: 1px solid {theme.border};
         border-radius: {radius}px;
         padding: 0px {sm}px;
         min-height: {button_h}px;
         max-height: {button_h}px;
-        font-size: {FONTS['size']['sm']}px;
-        font-weight: {FONTS['weight']['medium']};
+        font-size: {fs_sm}px;
+        font-weight: {fw_medium};
     }}
 
     QPushButton:hover {{
-        background: {COLORS['accent']}1a;  /* 10% opacity */
-        border-color: {COLORS['border_strong']};
+        background: {theme.surface_raised};
+        border-color: {theme.border_strong};
     }}
 
     QPushButton:pressed {{
-        background: {COLORS['accent']}2d;  /* 18% opacity */
-        border-color: {COLORS['accent']};
+        background: {theme.surface};
+        border-color: {theme.accent};
     }}
 
     QPushButton:checked {{
-        background: {COLORS['accent']}2d;
-        border-color: {COLORS['accent']};
+        background: {theme.surface_raised};
+        border-color: {theme.accent};
     }}
 
     QPushButton:disabled {{
-        color: {COLORS['text_tertiary']};
-        border-color: {COLORS['border_subtle']};
+        color: {theme.text_muted};
+        border-color: {theme.border_subtle};
         background: transparent;
     }}
 
     QPushButton:focus {{
         outline: none;
-        border-color: {COLORS['accent']};
+        border-color: {theme.accent};
     }}
 
     /* Primary action buttons */
     QPushButton#primary {{
-        background: {COLORS['accent']};
-        color: {COLORS['text_inverse']};
-        border-color: {COLORS['accent']};
+        background: {theme.accent};
+        color: {theme.text_inverse};
+        border-color: {theme.accent};
     }}
 
     QPushButton#primary:hover {{
-        background: {COLORS['accent_hover']};
-        border-color: {COLORS['accent_hover']};
+        background: {theme.accent_hover};
+        border-color: {theme.accent_hover};
     }}
 
     QPushButton#primary:pressed {{
-        background: {COLORS['accent_active']};
-        border-color: {COLORS['accent_active']};
+        background: {theme.accent_active};
+        border-color: {theme.accent_active};
     }}
 
     /* Icon-only buttons */
@@ -114,53 +153,75 @@ def generate_stylesheet() -> str:
         max-width: {button_h}px;
     }}
 
-    /* ========================================================================
-       INPUT FIELDS
-       ======================================================================== */
+    /* ===================================================================
+       TOOL BUTTONS
+       =================================================================== */
+    QToolButton {{
+        background: {theme.surface_raised};
+        border: 1px solid {theme.border};
+        border-radius: {radius}px;
+        padding: {xs}px {sm}px;
+        color: {theme.text};
+        font-size: {fs_sm}px;
+        font-weight: {fw_medium};
+    }}
 
+    QToolButton:hover {{
+        background: {theme.surface};
+        border-color: {theme.accent};
+    }}
+
+    QToolButton:checked {{
+        background: {theme.accent};
+        color: {theme.text_inverse};
+        border-color: {theme.accent};
+    }}
+
+    /* ===================================================================
+       INPUT FIELDS
+       =================================================================== */
     QLineEdit {{
-        background: {COLORS['bg_primary']};
-        border: 1px solid {COLORS['border_default']};
+        background: {theme.bg};
+        border: 1px solid {theme.border};
         border-radius: {radius}px;
         padding: 0px {sm}px;
         min-height: {input_h}px;
         max-height: {input_h}px;
-        font-family: {FONTS['family']['mono']};
-        font-size: {FONTS['size']['sm']}px;
-        selection-background-color: {COLORS['accent']};
+        font-family: {mono};
+        font-size: {fs_sm}px;
+        selection-background-color: {theme.accent};
     }}
 
     QLineEdit:focus {{
-        border-color: {COLORS['accent']};
+        border-color: {theme.accent};
         outline: none;
     }}
 
     QLineEdit:disabled {{
-        background: {COLORS['bg_secondary']};
-        color: {COLORS['text_tertiary']};
-        border-color: {COLORS['border_subtle']};
+        background: {theme.surface};
+        color: {theme.text_muted};
+        border-color: {theme.border_subtle};
     }}
 
-    /* ========================================================================
+    /* ===================================================================
        COMBO BOXES
-       ======================================================================== */
-
+       =================================================================== */
     QComboBox {{
-        background: {COLORS['bg_primary']};
-        border: 1px solid {COLORS['border_default']};
+        background: {theme.bg};
+        border: 1px solid {theme.border};
         border-radius: {radius}px;
         padding: 0px {sm}px;
         min-height: {input_h}px;
         max-height: {input_h}px;
-        font-size: {FONTS['size']['sm']}px;
+        font-size: {fs_sm}px;
     }}
 
     QComboBox:hover {{
-        border-color: {COLORS['border_strong']};
+        border-color: {theme.border_strong};
     }}
 
     QComboBox:focus {{
-        border-color: {COLORS['accent']};
+        border-color: {theme.accent};
     }}
 
     QComboBox::drop-down {{
@@ -172,34 +233,33 @@ def generate_stylesheet() -> str:
         image: none;
         border-left: 4px solid transparent;
         border-right: 4px solid transparent;
-        border-top: 5px solid {COLORS['text_secondary']};
+        border-top: 5px solid {theme.text_secondary};
         width: 0;
         height: 0;
         margin-right: {xs}px;
     }}
 
     QComboBox QAbstractItemView {{
-        background: {COLORS['bg_secondary']};
-        border: 1px solid {COLORS['border_strong']};
+        background: {theme.surface};
+        border: 1px solid {theme.border_strong};
         border-radius: {radius}px;
         padding: {xs}px 0px;
-        selection-background-color: {COLORS['accent']};
+        selection-background-color: {theme.accent};
         outline: none;
     }}
 
-    /* ========================================================================
+    /* ===================================================================
        SLIDERS
-       ======================================================================== */
-
+       =================================================================== */
     QSlider::groove:horizontal {{
-        background: {COLORS['border_default']};
+        background: {theme.border};
         height: 4px;
         border-radius: 2px;
     }}
 
     QSlider::handle:horizontal {{
-        background: {COLORS['text_primary']};
-        border: 2px solid {COLORS['bg_primary']};
+        background: {theme.text};
+        border: 2px solid {theme.bg};
         width: 16px;
         height: 16px;
         border-radius: 8px;
@@ -207,32 +267,31 @@ def generate_stylesheet() -> str:
     }}
 
     QSlider::handle:horizontal:hover {{
-        background: {COLORS['accent']};
+        background: {theme.accent};
     }}
 
     QSlider::sub-page:horizontal {{
-        background: {COLORS['accent']};
+        background: {theme.accent};
         height: 4px;
         border-radius: 2px;
     }}
 
-    /* ========================================================================
+    /* ===================================================================
        SPIN BOXES
-       ======================================================================== */
-
+       =================================================================== */
     QSpinBox {{
-        background: {COLORS['bg_primary']};
-        border: 1px solid {COLORS['border_default']};
+        background: {theme.bg};
+        border: 1px solid {theme.border};
         border-radius: {radius}px;
         padding: 0px {xs}px;
         min-height: {input_h}px;
         max-height: {input_h}px;
-        font-family: {FONTS['family']['mono']};
-        font-size: {FONTS['size']['sm']}px;
+        font-family: {mono};
+        font-size: {fs_sm}px;
     }}
 
     QSpinBox:focus {{
-        border-color: {COLORS['accent']};
+        border-color: {theme.accent};
     }}
 
     QSpinBox::up-button, QSpinBox::down-button {{
@@ -241,111 +300,128 @@ def generate_stylesheet() -> str:
         border: none;
     }}
 
-    /* ========================================================================
+    /* ===================================================================
        CHECKBOXES
-       ======================================================================== */
-
+       =================================================================== */
     QCheckBox {{
         spacing: {xs}px;
-        font-size: {FONTS['size']['sm']}px;
+        font-size: {fs_sm}px;
     }}
 
     QCheckBox::indicator {{
         width: 16px;
         height: 16px;
-        border: 1px solid {COLORS['border_default']};
+        border: 1px solid {theme.border};
         border-radius: {radius}px;
-        background: {COLORS['bg_primary']};
+        background: {theme.bg};
     }}
 
     QCheckBox::indicator:hover {{
-        border-color: {COLORS['border_strong']};
-        background: {COLORS['bg_secondary']};
+        border-color: {theme.border_strong};
+        background: {theme.surface};
     }}
 
     QCheckBox::indicator:checked {{
-        background: {COLORS['accent']};
-        border-color: {COLORS['accent']};
+        background: {theme.accent};
+        border-color: {theme.accent};
     }}
 
     QCheckBox::indicator:checked:hover {{
-        background: {COLORS['accent_hover']};
-        border-color: {COLORS['accent_hover']};
+        background: {theme.accent_hover};
+        border-color: {theme.accent_hover};
     }}
 
-    /* ========================================================================
-       LABELS
-       ======================================================================== */
-
+    /* ===================================================================
+       LABELS  (hooks: #heading, #caption, #legend, #narrationLabel)
+       =================================================================== */
     QLabel {{
-        color: {COLORS['text_primary']};
-        font-size: {FONTS['size']['sm']}px;
+        color: {theme.text};
+        background: transparent;
+        font-size: {fs_sm}px;
     }}
 
     QLabel#heading {{
-        font-size: {FONTS['size']['lg']}px;
-        font-weight: {FONTS['weight']['semibold']};
-        color: {COLORS['text_primary']};
+        font-size: {fs_lg}px;
+        font-weight: {fw_semibold};
+        color: {theme.text};
     }}
 
     QLabel#caption {{
-        font-size: {FONTS['size']['xs']}px;
-        color: {COLORS['text_secondary']};
+        font-size: {fs_xs}px;
+        color: {theme.text_secondary};
     }}
 
-    /* ========================================================================
-       GROUP BOXES
-       ======================================================================== */
-
-    QGroupBox {{
-        border: 1px solid {COLORS['border_subtle']};
+    QLabel#legend {{
+        color: {theme.text_secondary};
+        background: {theme.surface_raised};
+        border: 1px solid {theme.border_subtle};
         border-radius: {radius}px;
+        padding: 6px 8px;
+        font-size: {fs_xs}px;
+    }}
+
+    QLabel#narrationLabel {{
+        color: {theme.text_secondary};
+        background: transparent;
+        font-size: {fs_sm}px;
+        padding: 2px 0px;
+    }}
+
+    /* ===================================================================
+       GROUP BOXES
+       =================================================================== */
+    QGroupBox {{
+        border: 1px solid {theme.border_subtle};
+        border-radius: {radius_card}px;
         margin-top: {sm}px;
         padding-top: {sm}px;
-        font-size: {FONTS['size']['sm']}px;
-        font-weight: {FONTS['weight']['medium']};
+        font-size: {fs_sm}px;
+        font-weight: {fw_medium};
     }}
 
     QGroupBox::title {{
         subcontrol-origin: margin;
         left: {sm}px;
         padding: 0px {xs}px;
-        background: {COLORS['bg_primary']};
-        color: {COLORS['text_secondary']};
+        background: {theme.bg};
+        color: {theme.text_secondary};
     }}
 
-    /* ========================================================================
+    /* ===================================================================
        STATUS BAR
-       ======================================================================== */
-
+       =================================================================== */
     QStatusBar {{
-        background: {COLORS['bg_secondary']};
-        border-top: 1px solid {COLORS['border_default']};
-        font-family: {FONTS['family']['mono']};
-        font-size: {FONTS['size']['xs']}px;
-        color: {COLORS['text_secondary']};
-        min-height: {DIMENSIONS['statusbar_height']}px;
-        max-height: {DIMENSIONS['statusbar_height']}px;
+        background: {theme.surface};
+        border-top: 1px solid {theme.border};
+        font-family: {mono};
+        font-size: {fs_xs}px;
+        color: {theme.text_secondary};
+        min-height: {statusbar_h}px;
+        max-height: {statusbar_h}px;
     }}
 
-    /* ========================================================================
-       SCROLL BARS
-       ======================================================================== */
+    /* ===================================================================
+       SCROLL BARS / AREAS
+       =================================================================== */
+    QScrollArea {{
+        background: transparent;
+        border: none;
+    }}
 
     QScrollBar:vertical {{
-        background: {COLORS['bg_primary']};
-        width: {DIMENSIONS['scrollbar_width']}px;
+        background: {theme.bg};
+        width: {scrollbar_w}px;
         border: none;
     }}
 
     QScrollBar::handle:vertical {{
-        background: {COLORS['border_strong']};
+        background: {theme.border_strong};
         border-radius: {radius}px;
         min-height: 20px;
     }}
 
     QScrollBar::handle:vertical:hover {{
-        background: {COLORS['accent']};
+        background: {theme.accent};
     }}
 
     QScrollBar::add-line:vertical,
@@ -353,44 +429,42 @@ def generate_stylesheet() -> str:
         height: 0px;
     }}
 
-    /* ========================================================================
-       TEXT AREAS
-       ======================================================================== */
-
+    /* ===================================================================
+       TEXT AREAS / LISTS
+       =================================================================== */
     QTextEdit, QTextBrowser, QListWidget {{
-        background: {COLORS['bg_primary']};
-        border: 1px solid {COLORS['border_default']};
+        background: {theme.bg};
+        border: 1px solid {theme.border};
         border-radius: {radius}px;
         padding: {xs}px;
-        font-family: {FONTS['family']['mono']};
-        font-size: {FONTS['size']['xs']}px;
-        selection-background-color: {COLORS['accent']};
+        font-family: {mono};
+        font-size: {fs_xs}px;
+        selection-background-color: {theme.accent};
     }}
 
     QTextEdit:focus, QTextBrowser:focus, QListWidget:focus {{
-        border-color: {COLORS['accent']};
+        border-color: {theme.accent};
     }}
 
     QListWidget::item {{
         padding: {xs}px;
-        border-bottom: 1px solid {COLORS['border_subtle']};
+        border-bottom: 1px solid {theme.border_subtle};
     }}
 
     QListWidget::item:selected {{
-        background: {COLORS['accent']}2d;
-        color: {COLORS['text_primary']};
+        background: {theme.surface_raised};
+        color: {theme.text};
     }}
 
     QListWidget::item:hover {{
-        background: {COLORS['bg_secondary']};
+        background: {theme.surface};
     }}
 
-    /* ========================================================================
+    /* ===================================================================
        SPLITTERS
-       ======================================================================== */
-
+       =================================================================== */
     QSplitter::handle {{
-        background: {COLORS['border_default']};
+        background: {theme.border};
     }}
 
     QSplitter::handle:horizontal {{
@@ -402,20 +476,19 @@ def generate_stylesheet() -> str:
     }}
 
     QSplitter::handle:hover {{
-        background: {COLORS['accent']};
+        background: {theme.accent};
     }}
 
-    /* ========================================================================
-       TAB WIDGET - Dark theme tabs
-       ======================================================================== */
-
+    /* ===================================================================
+       TAB WIDGET (retained until Wave 3 removes tabs)
+       =================================================================== */
     QTabWidget {{
-        background: {COLORS['bg_primary']};
+        background: {theme.bg};
     }}
 
     QTabWidget::pane {{
-        border: 1px solid {COLORS['border_default']};
-        background: {COLORS['bg_primary']};
+        border: 1px solid {theme.border};
+        background: {theme.bg};
         border-radius: 0px;
     }}
 
@@ -424,37 +497,170 @@ def generate_stylesheet() -> str:
     }}
 
     QTabBar {{
-        background: {COLORS['bg_secondary']};
+        background: {theme.surface};
     }}
 
     QTabBar::tab {{
-        background: {COLORS['bg_secondary']};
-        color: {COLORS['text_secondary']};
+        background: {theme.surface};
+        color: {theme.text_secondary};
         padding: 8px 16px;
         margin-right: 2px;
-        border: 1px solid {COLORS['border_default']};
+        border: 1px solid {theme.border};
         border-bottom: none;
-        border-top-left-radius: 4px;
-        border-top-right-radius: 4px;
-        font-size: {FONTS['size']['sm']}px;
-        font-weight: {FONTS['weight']['medium']};
+        border-top-left-radius: {radius}px;
+        border-top-right-radius: {radius}px;
+        font-size: {fs_sm}px;
+        font-weight: {fw_medium};
     }}
 
     QTabBar::tab:selected {{
-        background: {COLORS['bg_primary']};
-        color: {COLORS['text_primary']};
-        border-color: {COLORS['border_strong']};
-        border-bottom: 1px solid {COLORS['bg_primary']};
+        background: {theme.bg};
+        color: {theme.text};
+        border-color: {theme.border_strong};
+        border-bottom: 1px solid {theme.bg};
+        margin-bottom: -1px;
     }}
 
     QTabBar::tab:hover:!selected {{
-        background: {COLORS['bg_tertiary']};
-        color: {COLORS['text_primary']};
+        background: {theme.surface_raised};
+        color: {theme.text};
     }}
 
-    QTabBar::tab:selected {{
-        margin-bottom: -1px;
+    /* ===================================================================
+       DIALOGS - compare uses non-native dialogs that inherit this sheet
+       =================================================================== */
+    QDialog, QMessageBox, QFileDialog {{
+        background: {theme.bg};
+        color: {theme.text};
+    }}
+
+    QDialog QLabel, QMessageBox QLabel, QFileDialog QLabel {{
+        background: transparent;
+        color: {theme.text};
+    }}
+
+    /* ===================================================================
+       LAUNCHER MODE CARDS (contract 4)
+       =================================================================== */
+    QFrame#modeCard {{
+        background: {theme.surface};
+        border: 1px solid {theme.border};
+        border-radius: {radius_card}px;
+    }}
+
+    QFrame#modeCard[hover="true"] {{
+        border: 1px solid {theme.accent};
+        background: {theme.surface_raised};
+    }}
+
+    /* ===================================================================
+       COMPARE MODE - object-name selectors migrated from compare_theme.py
+       (deterministic rule B3: live-in-window.py selectors, tokenized)
+       =================================================================== */
+    QWidget#compare_root {{
+        background: {theme.bg};
+    }}
+
+    QWidget#controls_container {{
+        background: transparent;
+        border: none;
+    }}
+
+    QFrame#compare_card, QFrame#dataset_card, QFrame#transport_card {{
+        background-color: {theme.surface};
+        border: none;
+        padding: 4px;
+        margin: 0px;
+    }}
+
+    QFrame#dataset_card {{
+        border-top-left-radius: {radius}px;
+        border-top-right-radius: {radius}px;
+        border-top: 1px solid {theme.border_subtle};
+        border-left: 1px solid {theme.border_subtle};
+        border-right: 1px solid {theme.border_subtle};
+    }}
+
+    QFrame#transport_card {{
+        border-bottom-left-radius: {radius}px;
+        border-bottom-right-radius: {radius}px;
+        border-bottom: 1px solid {theme.border_subtle};
+        border-left: 1px solid {theme.border_subtle};
+        border-right: 1px solid {theme.border_subtle};
+    }}
+
+    QWidget#compare_pane_container {{
+        background: {theme.surface};
+        border: 1px solid {theme.border};
+        border-radius: {radius}px;
+        padding: {sm}px;
+    }}
+
+    QLabel#control_label {{
+        color: {theme.text_secondary};
+        font-size: {fs_sm}px;
+        font-weight: {fw_medium};
+        margin-right: {xs}px;
+    }}
+
+    QLabel#compare_hint {{
+        color: {theme.text_muted};
+        font-size: {fs_xs}px;
+        padding: 2px 0px;
+        background: transparent;
+    }}
+
+    QLabel#compare_pane_title {{
+        font-weight: {fw_semibold};
+        font-size: {fs_md}px;
+        color: {theme.text};
+    }}
+
+    QPushButton#generate_button {{
+        background: {theme.accent};
+        color: {theme.text_inverse};
+        border: none;
+        border-radius: {radius}px;
+        font-weight: {fw_medium};
+        padding: 2px {sm}px;
+        min-height: {button_h - 4}px;
+        max-height: {button_h - 4}px;
+    }}
+
+    QPushButton#generate_button:hover {{
+        background: {theme.accent_hover};
+    }}
+
+    QPushButton#generate_button:pressed {{
+        background: {theme.accent_active};
+    }}
+
+    QPushButton#transport_button {{
+        background: transparent;
+        border: 1px solid {theme.border};
+        border-radius: {radius}px;
+        padding: 2px {xs}px;
+        min-height: {button_h - 4}px;
+        max-height: {button_h - 4}px;
+        min-width: 60px;
+    }}
+
+    QPushButton#transport_button:hover {{
+        background: {theme.surface_raised};
+        border-color: {theme.accent};
+    }}
+
+    QPushButton#transport_button:pressed {{
+        background: {theme.surface};
+        border-color: {theme.accent};
     }}
     """
 
-    return stylesheet
+
+def apply_app_theme(app: QApplication, theme: Theme) -> None:
+    """Apply the unified stylesheet to the whole application.
+
+    This is the ONLY ``QApplication.setStyleSheet`` call site in the codebase.
+    Every window, dialog and message box inherits from it.
+    """
+    app.setStyleSheet(generate_stylesheet(theme))

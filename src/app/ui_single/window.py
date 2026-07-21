@@ -1,22 +1,25 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QAction, QCloseEvent
-from PyQt6.QtWidgets import QDockWidget, QMainWindow, QTabWidget, QWidget
+from PyQt6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabWidget, QWidget
 
 from app.algos.registry import INFO, REGISTRY
 from app.core.base import AlgorithmVisualizerBase
 from app.ui_shared.constants import APP_NAME, ORG_NAME
 from app.ui_shared.debug_panel import DebugPanel
-from app.ui_shared.professional_theme import generate_stylesheet
-from app.ui_shared.theme import apply_global_tooltip_theme
+from app.ui_shared.design_system import theme_for_settings
+from app.ui_shared.professional_theme import apply_app_theme
 
 
 class SuiteWindow(QMainWindow):
     """Tabbed window hosting individual algorithm visualizers."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, on_home: Callable[[], None] | None = None) -> None:
         super().__init__()
+        self._on_home = on_home
         self._settings = QSettings(ORG_NAME, APP_NAME)
         self.setWindowTitle("PySort Visualizer")
         self.resize(1280, 900)
@@ -37,9 +40,6 @@ class SuiteWindow(QMainWindow):
             self._panes[name] = pane
         self.setCentralWidget(self._tabs)
         self._tabs.currentChanged.connect(self._refresh_debug_panel)
-
-        # Apply professional theme
-        self.setStyleSheet(generate_stylesheet())
 
         geometry = self._settings.value("main/geometry")
         if geometry is not None:
@@ -62,6 +62,12 @@ class SuiteWindow(QMainWindow):
         view_menu = menu_bar.addMenu("&View")
         if view_menu is None:
             return
+        if self._on_home is not None:
+            home_action = QAction("Home", self)
+            home_action.setStatusTip("Return to the launcher")
+            home_action.triggered.connect(self._go_home)
+            view_menu.addAction(home_action)
+            view_menu.addSeparator()
         self.theme_action = QAction("High Contrast Mode", self)
         self.theme_action.setCheckable(True)
         self.theme_action.setChecked(self.current_theme == "high-contrast")
@@ -77,7 +83,9 @@ class SuiteWindow(QMainWindow):
     def apply_theme(self, theme: str) -> None:
         self.current_theme = theme if theme in {"dark", "high-contrast"} else "dark"
         self._settings.setValue("ui/theme", self.current_theme)
-        apply_global_tooltip_theme(self.current_theme)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_app_theme(app, theme_for_settings(self.current_theme))
 
         if hasattr(self, "theme_action"):
             self.theme_action.blockSignals(True)
@@ -130,6 +138,11 @@ class SuiteWindow(QMainWindow):
     def _on_theme_toggled(self, checked: bool) -> None:
         theme = "high-contrast" if checked else "dark"
         self.apply_theme(theme)
+
+    def _go_home(self) -> None:
+        if self._on_home is not None:
+            self._on_home()
+        self.close()
 
     def focus_algorithm(self, name: str) -> None:
         widget = self._algo_tabs.get(name)

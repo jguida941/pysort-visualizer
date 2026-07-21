@@ -95,80 +95,53 @@ from PyQt6.QtWidgets import (
 from app.algos.registry import INFO, REGISTRY, AlgoInfo
 from app.core.step import Step
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_preset, get_presets
+from app.ui_shared.design_system import MIDNIGHT, PAPER
 from app.ui_shared.pane import Pane
-
-try:
-    from app.ui_shared.professional_theme import generate_stylesheet
-except ImportError:
-    generate_stylesheet = None
 
 AlgorithmFunc = Callable[[list[int]], Iterator[Step]]
 
+# Legacy stored keys ("dark"/"high-contrast") are preserved so windows keep
+# passing them to visualizers unchanged. cfg + style values are REBUILT from
+# the MIDNIGHT/PAPER Theme tokens (single source of truth). The style dict is
+# reduced to its live consumers only: widget_fg (metadata color), card_bg
+# (metadata background), legend_fg (metadata accent).
 THEME_PRESETS: dict[str, dict[str, dict[str, str]]] = {
     "dark": {
         "cfg": {
-            "bg_color": "#0f1115",
-            "bar_color": "#6aa0ff",
-            "cmp_color": "#ffe08a",
-            "swap_color": "#fa8072",
-            "pivot_color": "#90ee90",
-            "merge_color": "#a390ee",
-            "key_color": "#3cd7d7",
-            "shift_color": "#ff9f43",
-            "confirm_color": "#62d26f",
-            "hud_color": "#e6e6e6",
+            "bg_color": MIDNIGHT.viz_bg,
+            "bar_color": MIDNIGHT.bar,
+            "cmp_color": MIDNIGHT.op_compare,
+            "swap_color": MIDNIGHT.op_swap,
+            "pivot_color": MIDNIGHT.op_pivot,
+            "merge_color": MIDNIGHT.op_merge,
+            "key_color": MIDNIGHT.op_key,
+            "shift_color": MIDNIGHT.op_shift,
+            "confirm_color": MIDNIGHT.op_confirm,
+            "hud_color": MIDNIGHT.hud_text,
         },
         "style": {
-            "widget_fg": "#e6e6e6",
-            "widget_bg": "#0f1115",
-            "caption_bg": "rgba(106,160,255,0.06)",
-            "caption_border": "#6aa0ff",
-            "placeholder_fg": "#b6bfca",
-            "legend_fg": "#98a6c7",
-            "legend_bg": "rgba(35,45,64,0.45)",
-            "legend_border": "rgba(152,166,199,0.25)",
-            "input_bg": "rgba(106,160,255,0.06)",
-            "input_border": "#6aa0ff",
-            "disabled_fg": "#7b8496",
-            "list_bg": "rgba(106,160,255,0.04)",
-            "list_border": "#6aa0ff",
-            "focus_border": "#2f6bff",
-            "focus_bg": "rgba(47,107,255,0.14)",
-            "slider_focus_border": "#2f6bff",
-            "card_bg": "rgba(35,45,64,0.35)",
+            "widget_fg": MIDNIGHT.text,
+            "card_bg": MIDNIGHT.surface,
+            "legend_fg": MIDNIGHT.text_secondary,
         },
     },
     "high-contrast": {
         "cfg": {
-            "bg_color": "#ffffff",
-            "bar_color": "#0f6fff",
-            "cmp_color": "#ff6f00",
-            "swap_color": "#d32f2f",
-            "pivot_color": "#00796b",
-            "merge_color": "#5e35b1",
-            "key_color": "#1565c0",
-            "shift_color": "#c2185b",
-            "confirm_color": "#2e7d32",
-            "hud_color": "#111111",
+            "bg_color": PAPER.viz_bg,
+            "bar_color": PAPER.bar,
+            "cmp_color": PAPER.op_compare,
+            "swap_color": PAPER.op_swap,
+            "pivot_color": PAPER.op_pivot,
+            "merge_color": PAPER.op_merge,
+            "key_color": PAPER.op_key,
+            "shift_color": PAPER.op_shift,
+            "confirm_color": PAPER.op_confirm,
+            "hud_color": PAPER.hud_text,
         },
         "style": {
-            "widget_fg": "#111111",
-            "widget_bg": "#ffffff",
-            "caption_bg": "rgba(15,111,255,0.12)",
-            "caption_border": "#0f6fff",
-            "placeholder_fg": "#4a4a4a",
-            "legend_fg": "#1b1b1b",
-            "legend_bg": "rgba(15,111,255,0.10)",
-            "legend_border": "rgba(15,111,255,0.35)",
-            "input_bg": "rgba(15,111,255,0.08)",
-            "input_border": "#0f6fff",
-            "disabled_fg": "#5f5f5f",
-            "list_bg": "rgba(15,111,255,0.06)",
-            "list_border": "#0f6fff",
-            "focus_border": "#0b4bb3",
-            "focus_bg": "rgba(11,75,179,0.12)",
-            "slider_focus_border": "#0b4bb3",
-            "card_bg": "rgba(15,111,255,0.08)",
+            "widget_fg": PAPER.text,
+            "card_bg": PAPER.surface,
+            "legend_fg": PAPER.text_secondary,
         },
     },
 }
@@ -262,16 +235,16 @@ class VizConfig:
     fps_default: int = 24
     bar_gap_px: int = 2
     padding_px: int = 10
-    bg_color: str = "#0f1115"
-    bar_color: str = "#4a9eff"  # Brighter blue for better visibility
-    cmp_color: str = "#fbbf24"  # Golden yellow for comparison
-    swap_color: str = "#f87171"  # Bright red for swaps
-    pivot_color: str = "#4ade80"  # Bright green for pivot
-    merge_color: str = "#a78bfa"  # Purple for merge
-    key_color: str = "#06b6d4"  # Cyan for key
-    shift_color: str = "#fb923c"  # Orange for shift
-    confirm_color: str = "#10b981"  # Emerald green for confirmed
-    hud_color: str = "#ffffff"  # Pure white for HUD text
+    bg_color: str = MIDNIGHT.viz_bg
+    bar_color: str = MIDNIGHT.bar
+    cmp_color: str = MIDNIGHT.op_compare
+    swap_color: str = MIDNIGHT.op_swap
+    pivot_color: str = MIDNIGHT.op_pivot
+    merge_color: str = MIDNIGHT.op_merge
+    key_color: str = MIDNIGHT.op_key
+    shift_color: str = MIDNIGHT.op_shift
+    confirm_color: str = MIDNIGHT.op_confirm
+    hud_color: str = MIDNIGHT.hud_text  # runtime value re-set from Theme.hud_text via THEME_PRESETS
     checkpoint_stride: int = 200  # snapshot frequency for scrub/reconstruct
 
     @staticmethod
@@ -789,7 +762,7 @@ class AlgorithmVisualizerBase(QWidget):
         self.metadata_view.setReadOnly(True)
         self.metadata_view.setMinimumHeight(180)
         self.metadata_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.metadata_view.setStyleSheet("background: rgba(35,45,64,0.35);")
+        self.metadata_view.setStyleSheet(f"background:{self._theme_style['card_bg']};")
         details_layout.addWidget(self.metadata_view)
         right.addWidget(details_group)
 
@@ -874,12 +847,9 @@ class AlgorithmVisualizerBase(QWidget):
         self.speed_container.setVisible(self._show_controls)
         self.scrub_container.setVisible(self._show_controls)
 
-        # Apply professional theme if available, otherwise use default
-        if generate_stylesheet is not None and self._show_controls:
-            # Only apply professional theme to single viewer
-            self.setStyleSheet(generate_stylesheet())
-        else:
-            self.apply_theme(self._theme)
+        # The app-wide stylesheet is owned by the host window (apply_app_theme);
+        # here we only sync canvas/legend/metadata colors to the stored theme.
+        self.apply_theme(self._theme)
 
     def _render_metadata(self) -> None:
         if self.metadata_view is None:
@@ -1077,99 +1047,11 @@ class AlgorithmVisualizerBase(QWidget):
             f"<span style='color:{self.cfg.pivot_color};'>■</span> Pivot"
         )
 
-    def _apply_stylesheet_old(self) -> None:
-        # Disabled - using professional theme from ui_shared/professional_theme.py
-        return
-
     def _apply_stylesheet(self) -> None:
-        # Don't override the professional theme
+        # No-op: styling is owned by the app-wide sheet (apply_app_theme).
+        # Kept because apply_theme() calls it; the two former dead variants
+        # (_apply_stylesheet_old / _apply_stylesheet_disabled) were removed.
         return
-
-    def _apply_stylesheet_disabled(self) -> None:
-        style = self._theme_style
-        self.setStyleSheet(
-            f"""
-QWidget {{ color:{style['widget_fg']}; background:{style['widget_bg']}; }}
-
-QLabel#caption {{
-  color:{style['widget_fg']};
-  background:{style['caption_bg']};
-  border:1px solid {style['caption_border']};
-  border-radius:8px;
-  padding:4px 10px;
-  font-weight:600;
-}}
-
-QLabel#legend {{
-  color:{style['legend_fg']};
-  padding:6px 8px;
-  background:{style['legend_bg']};
-  border:1px solid {style['legend_border']};
-  border-radius:6px;
-  font-size:11px;
-}}
-
-QLineEdit, QAbstractSpinBox {{
-  color:{style['widget_fg']};
-  background:{style['input_bg']};
-  border:1px solid {style['input_border']};
-  border-radius:6px;
-  padding:6px 8px;
-}}
-QLineEdit::placeholder {{ color:{style['placeholder_fg']}; }}
-QLineEdit:focus, QAbstractSpinBox:focus {{
-  border-color:{style['focus_border']};
-  background:{style['focus_bg']};
-}}
-
-QPushButton {{
-  color:{style['widget_fg']};
-  background:transparent;
-  border:1px solid {self.cfg.bar_color};
-  border-radius:6px;
-  padding:6px 10px;
-}}
-QPushButton:hover   {{ background:{style['input_bg']}; }}
-QPushButton:pressed {{ background:{style['focus_bg']}; }}
-QPushButton:disabled{{
-  color:{style['disabled_fg']}; border-color:{style['disabled_fg']}; background:transparent;
-}}
-
-QListWidget, QTextEdit {{
-  color:{style['widget_fg']};
-  background:{style['list_bg']};
-  border:1px solid {style['list_border']};
-  border-radius:6px;
-}}
-QListWidget::item:selected {{ background:{style['focus_bg']}; }}
-
-QSlider::groove:horizontal {{
-  height:8px;
-  background:{style['list_bg']};
-  border:1px solid {style['list_border']};
-  border-radius:4px;
-}}
-QSlider::handle:horizontal {{
-  width:18px;
-  background:{style['widget_fg']};
-  border:1px solid {style['list_border']};
-  border-radius:9px;
-  margin:-6px 0;
-}}
-QSlider::groove:horizontal:focus {{
-  border:1px solid {style['slider_focus_border']};
-  background:{style['focus_bg']};
-}}
-QSlider::handle:horizontal:focus {{
-  border:2px solid {style['slider_focus_border']};
-  margin:-7px 0;
-}}
-QSlider::sub-page:horizontal,
-QSlider::add-page:horizontal {{ background: transparent; border: none; }}
-
-QSpinBox::up-button, QSpinBox::down-button {{ width: 0; height: 0; border: none; }}
-"""
-        )
 
     def _rebind(self) -> None:
         self.btn_random.clicked.connect(self._on_randomize)
