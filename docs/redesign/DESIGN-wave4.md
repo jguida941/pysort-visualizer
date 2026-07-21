@@ -25,6 +25,9 @@ Files: src/app/ui_compare/window.py (+ small controller.py touches if needed).
   survivor in the report with file:line.
 - Known leftover candidates from exploration: ui_shared/pane.py, ui_shared/debug_panel.py,
   ui_shared/constants.py, any base.py stragglers outside THEME_PRESETS/VizConfig.
+- Already swept in the Wave-2 review folds (do not re-do, just verify): the canvas outline pen
+  (base.py, was hardcoded #0d0f14) now draws cfg.bar_outline, wired through VizConfig +
+  THEME_PRESETS per theme (commit 5353de3).
 
 ## Wave close-out (conductor checklist, after S1.5+S1.6 reviewed)
 

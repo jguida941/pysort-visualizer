@@ -1,6 +1,6 @@
 # BUILD-STATE — redesign-phase01 conductor handoff
 Read this FIRST when resuming the redesign build (any model, any session). Last updated by the
-Fable design session after Wave 1 + Phase 0.5 shipped and Wave 2's Worker A stalled mid-slice.
+conductor session that shipped Wave 2 end-to-end (build + codex round + folds + doc errata).
 
 ## Protocol (user-mandated)
 - Designs are FINAL (Fable-authored; Wave 2's was codex-approved through 3 rounds). Builders
@@ -17,34 +17,33 @@ Fable design session after Wave 1 + Phase 0.5 shipped and Wave 2's Worker A stal
   validate_registry. codex ADVERSARIAL-VERDICT: approve.
 - `8270a76` Phase 0.5: 4 uncollectable test files quarantined (conftest), scripts/gate.py +
   baseline (16 pre-existing failures pinned; regressions gate-fail, improvements pass).
-- **UNCOMMITTED: Worker A's partial Wave-2 (S1.1+S1.2)** — stalled agent, work is real but
-  UNVERIFIED. Tree diff: design_system.py (+190: Theme dataclass, get_theme/THEMES — confirmed
-  present), professional_theme.py (rewritten, generate_stylesheet(theme)/apply_app_theme —
-  confirmed present), theme.py (shim), compare_theme.py (gutted to shim, -574), base.py (-216:
-  THEME_PRESETS/VizConfig token derivation, dead-code removal). NOT started: ui_single/window.py,
-  ui_compare/window.py (call-site rewiring, on_home contracts, tooltip-caller updates,
-  active-pane border, the two stylesheet-test updates).
+- **Wave 2 SHIPPED**: `8aada0c` (S1.1 tokens + S1.2 single stylesheet owner + S1.3 launcher;
+  conductor verified Worker A's partial and the S1.3 builder output, fixed hud_color drift and a
+  stale-theme-on-Home-return bug). GATE: PASS; screenshots (launcher/Single/Compare × both
+  themes) reviewed.
+- **Wave 2 codex round 1 (gpt-5.5 xhigh): reject, 6 findings — ALL resolved**:
+  `8e2166a` folded #1 (active-pane border retint on toggle, + regression test) and #6
+  (screenshot helper now exits non-zero on any failed grab). `5353de3` folded #2 (bar_outline
+  tokenized: VizConfig + THEME_PRESETS + canvas pen), #4 (test_stylesheet_selector_hooks_complete
+  pins every migrated/contract selector in both themes), #5 (differential test: marquee
+  interpreter mirrors base._apply_step array-for-array every step). #3 ("6 missing compare
+  selectors") was factually wrong — verified 0 occurrences in the old QSS at af1d6b0; recorded as
+  [ERRATA v3.1] in DESIGN-wave2.md. Full review text was scratch-only; the mapping above is the
+  durable record.
+- **Wave 2 codex round 2** (re-review of af1d6b0..HEAD incl. folds): PENDING — conductor updates
+  this line with the verdict; fold REAL-BUGs before starting Wave 3.
 
 ## Resume plan (in order)
 
-### Wave 2 — finish it (docs/redesign/DESIGN-wave2.md is authoritative)
-1. VERIFY the partial work against the design before building on it: modules import cleanly;
-   Theme fields/values match the design tables exactly; theme_for_settings maps
-   "dark"/"high-contrast" (hyphen!) correctly; THEME_PRESETS keeps legacy keys and REBUILT style
-   dicts (consumers base.py:565,929,1059-1062 still satisfied); generate_compare_stylesheet
-   wrapper still importable. Fix drift; do not restart from scratch.
-2. Complete Worker A's remainder: both window files per design §S1.2 (call sites, apply_theme
-   contract, on_home + Home menu actions, #modeCard rules present in the sheet, compare selector
-   migration list, active-pane border token) + update tests/test_compare_integration.py and
-   tests/test_ui_components.py to token-based asserts.
-3. Build Worker B scope per design §S1.3: app.py launcher home screen + ui_shared/marquee.py +
-   ui_shared/app_icon.py (+ launcher tests, screenshot helper).
-4. Gate + offscreen screenshots (launcher/Single/Compare × midnight/paper) → conductor review →
-   commit Wave 2 → end-of-wave codex review → fold → commit.
-
-### Wave 3 — docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector). One builder.
+### Wave 3 — NEXT. docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector). One builder.
+Line refs in the design were refreshed against `5353de3`. Preserve the Wave-2 contracts through
+the rebuild: SuiteWindow keyword-only on_home + Home-first menu action; apply_theme drives
+apply_app_theme(theme_for_settings(...)) then propagates the legacy key. After build: gate +
+screenshots + ONE end-of-wave codex review → fold → commit (protocol above).
 ### Wave 4 — docs/redesign/DESIGN-wave4.md (compare restyle + hex sweep + close-out checklist).
-### Phase 2 — docs/redesign/DESIGN-phase2-motion.md (two slices: motion, sound).
+Note: bar_outline is already tokenized (5353de3) — verify, don't redo.
+### Phase 2 — docs/redesign/DESIGN-phase2-motion.md (two slices: motion, sound). Its
+"1px outline pen bar_outline (keep)" assumption is now true.
 ### Phases 3-6 — docs/redesign/PHASE3-6-SEEDS.md (pinned decisions; items marked FABLE-REVIEW
 need a design pass — queue them for a Fable session rather than improvising).
 
@@ -52,8 +51,18 @@ need a design pass — queue them for a Fable session rather than improvising).
 - venv at .venv (Python + PyQt6 + dev tools installed). All Qt runs need QT_QPA_PLATFORM=offscreen
   headless. Full-suite single-process pytest segfaults/hangs by design of legacy tests — use
   scripts/gate.py.
-- pre-commit runs ruff/black/mypy(strict) on staged files at commit time.
+- **Gate flake**: tests/test_visualizer_replay.py is wall-clock (QTest.qWait budget) and flakes
+  ~50% under gate.py's PARALLEL subprocess pool while passing 100% in isolation. If the gate
+  reports it PASS->FAIL, re-run that file alone (3x) before treating it as a regression. Never
+  edit the baseline for it.
+- .pre-commit-config.yaml exists (ruff/black/mypy) but the git hook is NOT installed — run tools
+  manually. Lint/type policy: no-NEW-failures vs HEAD, measured by diffing normalized tool output
+  against a detached HEAD worktree; pre-existing baseline errors (ruff SIM105/F841/QGridLayout in
+  ui_compare, 2 black spots, ~19 mypy signatures) stay untouched — several are re-consumed by
+  later waves (INFO/REGISTRY→W3, QGridLayout→P4).
 - QSettings theme literals: "dark" / "high-contrast" (hyphen). Never migrate stored values.
+  In tests/smokes that write settings: snapshot & restore ui/theme (see test_launcher.py's
+  clean_settings fixture) — never clobber the user's stored prefs.
 - codex CLI: `-m gpt-5.6-sol` workspace commands are BROKEN on this machine
   (/opt/homebrew/bin/codex-code-mode-host missing; text-only replies deceptively succeed — always
   probe with a command that actually runs something, e.g. "run git log -1 and echo it").

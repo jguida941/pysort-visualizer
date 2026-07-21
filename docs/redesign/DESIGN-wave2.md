@@ -1,6 +1,7 @@
-# DESIGN — Wave 2 (v3, codex DESIGN-VERDICT: approve): tokens, single stylesheet owner, launcher
+# DESIGN — Wave 2 (v3.1, codex DESIGN-VERDICT: approve): tokens, single stylesheet owner, launcher
 Fable-authored; folds all rulings from codex rounds 1-3. Branch redesign-phase01.
-STATUS NOTE: Worker A partially implemented this (see BUILD-STATE.md) — verify before redoing.
+STATUS: SHIPPED (8aada0c + review folds 8e2166a, 5353de3). v3.1 = two post-review errata folded
+below, marked [ERRATA v3.1]; the design is otherwise unchanged and remains authoritative history.
 
 ## File ownership (hard boundary)
 - **Worker A (S1.1+S1.2)** owns ALL existing files: src/app/ui_shared/{design_system.py,
@@ -77,12 +78,17 @@ legacy keys to visualizers.
   QFileDialog rules (compare uses NON-NATIVE dialogs — window.py:955-963 — they inherit the app
   sheet), #modeCard rules, and the compare selectors per this DETERMINISTIC rule: every objectName
   selector in compare_theme's old QSS whose widget lives in ui_compare/window.py migrates
-  verbatim-tokenized — known-complete list: #compare_root, #compare_card, #controls_container,
-  #control_label, #compare_hint, #compare_pane_title, #dataset_card, #transport_card,
-  #compare_pane_container, #generate_button, #transport_button, #algo_selector, #array_input,
-  #preset_selector, #seed_input, #control_checkbox, #details_toggle. #algorithm_details_card /
-  #detail_heading / #detail_subheading are flip_card-only → RETIRED from the global sheet
-  (FlipCard is un-instantiated dead code; keeps file-local styling until Phase 4).
+  verbatim-tokenized. [ERRATA v3.1] The verified-complete list (from the old QSS at af1d6b0) is:
+  #compare_root, #compare_card, #controls_container, #control_label, #compare_hint,
+  #compare_pane_title, #dataset_card, #transport_card, #compare_pane_container, #generate_button,
+  #transport_button. The v3 list also named #algo_selector, #array_input, #preset_selector,
+  #seed_input, #control_checkbox, #details_toggle — those objectNames exist on widgets but had NO
+  rules in the old QSS (0 occurrences), so per the deterministic rule there is nothing to migrate;
+  they inherit the unified generic type styling until Wave 4 S1.5. #compare_pane_status /
+  #compare_status had old rules but are set on no widget → dropped (dead selectors).
+  #algorithm_details_card / #detail_heading / #detail_subheading are flip_card-only → RETIRED from
+  the global sheet (FlipCard is un-instantiated dead code; keeps file-local styling until Phase 4).
+  tests/test_ui_components.py::test_stylesheet_selector_hooks_complete pins this exact contract.
 - **`apply_compare_theme`** (old compare_theme.py:562, called ui_compare/window.py:1004) → inert
   no-op shim (kept exported); `CompareView.apply_theme` DROPS widget-level setStyleSheet entirely.
 - **Child-window toggle contract:** `SuiteWindow.apply_theme` (~ui_single/window.py:77) and
@@ -102,7 +108,12 @@ legacy keys to visualizers.
   tokens (card_bg→surface, widget_fg→text, legend_fg→text_secondary; keep every consumed key,
   drop only zero-consumer keys). `_apply_stylesheet_disabled` (true dead code) deleted.
   VizConfig defaults + metadata_view inline style (base.py:786) derive from tokens;
-  hud_color→theme.hud_text. Active-pane border (window.py:1102-1106) → theme.accent, no hex.
+  hud_color→theme.hud_text. Active-pane border (window.py:1102-1106) → theme.accent, no hex,
+  and [ERRATA v3.1] CompareWindow.apply_theme re-runs _update_focus_indicator so the border
+  retints immediately on toggle. [ERRATA v3.1] VizConfig ALSO carries bar_outline (from
+  Theme.bar_outline), THEME_PRESETS cfg dicts re-tint it per theme, and the canvas outline pen
+  draws cfg.bar_outline — folded from the Wave-2 codex round (was a pre-existing hardcoded
+  #0d0f14 that Phase 2 "keep" language assumed already existed).
 
 ## S1.3 — Launcher home screen (Worker B; app.py + new files only)
 

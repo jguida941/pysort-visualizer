@@ -1,12 +1,14 @@
 # DESIGN — Wave 3 (S1.4): single-window shell — sidebar, toolbar, stat chips, inspector
-Fable-authored, worker-ready. Prereq: Wave 2 committed (tokens + apply_app_theme exist).
+Fable-authored, worker-ready. Prereq: Wave 2 committed — SATISFIED (5353de3): tokens +
+apply_app_theme exist; SuiteWindow already takes keyword-only on_home and its apply_theme drives
+apply_app_theme (preserve both through the rebuild). Line refs below refreshed against 5353de3.
 One builder (it is one coherent slice). Files: src/app/ui_single/window.py, src/app/core/base.py
-(_build_ui region ~640-876 + small API addition), tests that assume tabs. DO NOT COMMIT.
+(_build_ui region 622-856 + small API addition), tests that assume tabs. DO NOT COMMIT.
 
 ## 1. Sidebar replaces the 13-tab QTabWidget
 
 - SuiteWindow central widget becomes: QSplitter(H) [ sidebar | ONE AlgorithmVisualizerBase ].
-  Delete the per-algorithm tab construction loop (window.py:24-38) — 13 heavy widget trees become 1.
+  Delete the per-algorithm tab construction loop (window.py:27-42) — 13 heavy widget trees become 1.
 - Sidebar: QTreeWidget, fixed width 220, header hidden, indentation 12, objectName "algoSidebar".
   Top-level items = categories (from AlgoInfo.comparison + name): "Comparison", "Non-comparison",
   "Hybrid" (Timsort Trace is Hybrid; registry key order within category = sorted). Categories
@@ -20,7 +22,8 @@ One builder (it is one coherent slice). Files: src/app/ui_single/window.py, src/
 - Selection change → `viz.set_algorithm(key, keep_dataset=True)` (see §2), and persist
   QSettings "single/selected_algo" = key. On boot: restore selection (default "Bubble Sort",
   fall back to first child if missing). Debug dock: wire ONCE to the single viz (delete the
-  rebuild-on-tab-change machinery, window.py:97-128).
+  rebuild-on-tab-change machinery: the currentChanged hookup at window.py:42 and the
+  _ensure_debug_dock/_toggle_debug_panel/_refresh_debug_panel trio at window.py:105-136).
 
 ## 2. base.py API addition: set_algorithm
 
@@ -58,7 +61,7 @@ to-start). Keep programmatic methods intact for tests.
   Time. Chip = QLabel pill (padding 4/10, radius 12, bg surface_raised, border 1px border_subtle):
   caption in text_secondary 11px + value in text, monospace digits. ObjectNames chipComparisons,
   chipSwaps, chipWrites, chipSteps, chipTime.
-- Feed: the same state dict that feeds the canvas HUD (_get_canvas_state ~base.py:1354) — update
+- Feed: the same state dict that feeds the canvas HUD (_get_canvas_state, base.py:1245) — update
   chips wherever canvas.update() is driven after a step/seek (single hook point; find where the
   metrics dict is produced and fan out). No new signals in this wave (MetricsRecorder is Phase 3).
 - Canvas HUD overlay: default OFF; the toolbar HUD toggle re-enables it (screenshot mode). Persist
@@ -71,7 +74,8 @@ to-start). Keep programmatic methods intact for tests.
 - Canvas card: wrap VisualizationCanvas in QFrame#canvasCard (bg surface, radius_card, padding 12).
   Card footer row: the legend as colored chips (small rounded swatch + label per op: Compare, Swap,
   Pivot, Merge, Key, Shift, Confirm — colors from theme op_*) replacing the old right-panel legend
-  label (base.py:797-807).
+  label (built ~base.py:780-790, #legend objectName at 787; text set in _update_legend_text
+  ~base.py:1041).
 - Narration: restyle lbl_narration as QFrame#narrationCard callout — 3px left border accent, bg
   surface_raised, radius_control, icon "ℹ", same 2-line max + hidden-when-empty behavior.
 

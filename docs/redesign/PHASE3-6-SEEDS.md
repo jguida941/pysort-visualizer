@@ -23,7 +23,8 @@ buildable from these seeds + the roadmap in the approved plan.
 - Master clock: ONE Player drives N pane adapters (panes stop owning timers). Fairness modes:
   step-parity (1 step/tick each) and time-parity (each advances by recorded per-step logical cost).
 - CompareView refactor: `self._panes: list[PaneSlot]` + QGridLayout (2 default, max 4);
-  settings schema compare/slot{i}/*; delete left/right hardcoding (window.py:90-91, controller).
+  settings schema compare/slot{i}/*; delete left/right hardcoding (window.py:89-90 as of
+  5353de3, plus controller).
 - Race UX: per-pane progress bar (% steps), live rank badges, finish banner, post-race summary
   card reusing flip_card.py (its resurrection) with metric deltas + overlaid cumulative curves
   (pyqtgraph). Vary-data mode: same algo, panes get random / nearly_sorted / reverse_sorted.
