@@ -1,10 +1,10 @@
 """Offscreen screenshot helper for the Wave 2 redesign.
 
-Builds the launcher (and, once slice S1.2 lands, the single/compare windows) in
-both themes and saves ``.png`` grabs to a directory (argv[1], default the
-scratchpad). Run with ``QT_QPA_PLATFORM=offscreen``. The single/compare grabs
-are wrapped in try/except because those windows are edited concurrently and may
-be transiently broken; the launcher grabs (midnight + paper) must succeed.
+Builds the launcher and the single/compare windows in both themes and saves
+``.png`` grabs to a directory (argv[1], default the scratchpad). Run with
+``QT_QPA_PLATFORM=offscreen``. This backs a Wave 2 gate: every window must
+render in both themes, so any construction/grab failure is reported and the
+process exits non-zero rather than silently skipping.
 
 Usage:
     QT_QPA_PLATFORM=offscreen .venv/bin/python scripts/screenshot_wave2.py [out_dir]
@@ -53,6 +53,7 @@ def main() -> None:
     settings = QSettings(ORG_NAME, APP_NAME)
     original = settings.value("ui/theme")
 
+    skipped: list[str] = []
     for literal, label in _THEMES:
         settings.setValue("ui/theme", literal)
         settings.sync()
@@ -79,13 +80,20 @@ def main() -> None:
                 child.hide()
                 print(f"saved {name}_{label}.png")
             except Exception as exc:
-                print(f"skipped {name}_{label}: {exc!r}")
+                skipped.append(f"{name}_{label}")
+                print(f"FAILED {name}_{label}: {exc!r}")
 
     if original is None:
         settings.remove("ui/theme")
     else:
         settings.setValue("ui/theme", original)
     settings.sync()
+
+    # This helper backs a Wave 2 gate: a window that fails to construct or grab
+    # must surface as a non-zero exit, never a silent "skip".
+    if skipped:
+        print(f"SCREENSHOT GATE FAILED: {len(skipped)} window(s) did not render: {skipped}")
+        sys.exit(1)
 
 
 def _import_single() -> type[QMainWindow]:

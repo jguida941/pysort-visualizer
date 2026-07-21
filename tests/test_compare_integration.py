@@ -201,6 +201,36 @@ class TestThemeApplication:
             assert selector in dark_stylesheet
             assert selector in high_contrast_stylesheet
 
+    def test_active_pane_border_tracks_theme_toggle(self, qapp):
+        """The tokenized active-pane border must retint on a theme toggle, not
+        only on the next focus change (Wave-2 review finding)."""
+        from PyQt6.QtCore import QSettings
+
+        from app.ui_compare.window import CompareWindow
+        from app.ui_shared.constants import APP_NAME, ORG_NAME
+        from app.ui_shared.design_system import MIDNIGHT, PAPER
+
+        settings = QSettings(ORG_NAME, APP_NAME)
+        saved = settings.value("ui/theme")
+        try:
+            window = CompareWindow()
+
+            window.apply_theme("dark")
+            border = window._view._left.visualizer.styleSheet()
+            assert MIDNIGHT.accent in border
+            assert PAPER.accent not in border
+
+            window.apply_theme("high-contrast")
+            border = window._view._left.visualizer.styleSheet()
+            assert PAPER.accent in border  # retinted without a focus change
+            assert MIDNIGHT.accent not in border
+        finally:
+            if saved is None:
+                settings.remove("ui/theme")
+            else:
+                settings.setValue("ui/theme", saved)
+            settings.sync()
+
 
 class TestKeyboardShortcuts:
     """Test keyboard shortcuts in compare mode."""

@@ -1059,6 +1059,9 @@ class CompareWindow(QMainWindow):
         if isinstance(app, QApplication):
             apply_app_theme(app, theme_for_settings(self.current_theme))
         self._view.apply_theme(self.current_theme)
+        # Refresh the active-pane border so its tokenized accent tracks the new
+        # theme immediately (not only on the next focus change).
+        self._update_focus_indicator()
 
         if hasattr(self, "theme_action"):
             self.theme_action.blockSignals(True)
