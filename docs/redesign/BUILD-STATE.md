@@ -71,7 +71,21 @@ engines), adapted to this repo's scale. Four rules:
 
 ## Resume plan (in order)
 
-### Wave 3 — IN FLIGHT (Opus builder dispatched; conductor integrates on report).
+### Wave 3 — BUILT + INTEGRATED (conductor-verified). Open item: VR-1.
+Builder delivered §1-§7 complete with 7 declared deviations, all accepted on review
+(notably: toolbar via layout not addToolBar — viz is a QWidget embedded by compare;
+"n²" is ASCII "n^2" in live AlgoInfo — design errata; new-chrome QSS is widget-level
+token styling pending the W4 migration). Conductor verification: bank 15/15 with both
+legend xfails XPASS-retired (legend bug FIXED by the chips), sidebar/timing/launcher
+green, private_guard "regression" = cosmetic re-index (same 2 offenders, proven),
+shortcuts ERROR pre-existing at HEAD, baseline regenerated (explicitly: re-index +
+3 new files; hides nothing). Screenshot matrix clean; a dark FPS-cluster box seen ONLY
+in the script run with real user QSettings — proven NOT reproducible (isolated grab,
+exact-sequence replication, pixel sample all correct) → verify live at W4 close-out.
+**VR-1 (OPEN, real): test_visualizer_replay logical_seconds()==0.0 after run-3 finish,
+~25% of fresh-process runs on the W3 tree, 0/10 at pre-W3 HEAD — a W3-introduced race.
+Debugger lane dispatched; fix folds with the W3 codex round findings. Gate baseline
+records the file PASS so the intermittent FAIL stays a live alarm — do NOT re-baseline.**
 docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector); line refs verified at 5353de3.
 Preserve the Wave-2 contracts through the rebuild: SuiteWindow keyword-only on_home +
 Home-first menu action; apply_theme drives apply_app_theme(theme_for_settings(...)) then

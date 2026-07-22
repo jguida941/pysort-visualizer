@@ -2,20 +2,141 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QAction, QCloseEvent
-from PyQt6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabWidget, QWidget
+from PyQt6.QtCore import QModelIndex, QRect, QSettings, QSize, Qt
+from PyQt6.QtGui import QAction, QCloseEvent, QColor, QFont, QPainter
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDockWidget,
+    QMainWindow,
+    QSplitter,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QWidget,
+)
 
-from app.algos.registry import INFO, REGISTRY
+from app.algos.registry import INFO, REGISTRY, AlgoInfo
 from app.core.base import AlgorithmVisualizerBase
 from app.ui_shared.constants import APP_NAME, ORG_NAME
 from app.ui_shared.debug_panel import DebugPanel
-from app.ui_shared.design_system import theme_for_settings
+from app.ui_shared.design_system import Theme, get_theme, theme_for_settings
 from app.ui_shared.professional_theme import apply_app_theme
+
+# Sidebar categories (Wave 3 §1). Order is fixed; children are sorted by key.
+_CATEGORY_ORDER = ("Comparison", "Non-comparison", "Hybrid")
+_DEFAULT_ALGO = "Bubble Sort"
+
+
+def _category_for(info: AlgoInfo) -> str:
+    """Derive the sidebar category from AlgoInfo (Wave 3 §1)."""
+    if info.name == "Timsort Trace":
+        return "Hybrid"
+    if not info.comparison:
+        return "Non-comparison"
+    return "Comparison"
+
+
+def _complexity_token(avg: str) -> str:
+    """Return the Theme token name for the complexity-pill tint.
+
+    DESIGN NOTE: the design's rule keys on the substring ``"n²"`` (unicode
+    superscript-two), but the live ``AlgoInfo.complexity["avg"]`` strings use
+    ASCII ``"O(n^2)"`` -- so a literal ``"n²"`` test matches nothing and every
+    quadratic algorithm would fall through to op_key. We test BOTH encodings so
+    the intended mapping holds: quadratic -> danger, linearithmic -> success,
+    linear/other -> op_key.
+    """
+    if "n²" in avg or "n^2" in avg:
+        return "danger"
+    if "n log n" in avg:
+        return "success"
+    return "op_key"
+
+
+class ComplexityDelegate(QStyledItemDelegate):
+    """Renders each algorithm row as ``name`` (left) + a right-aligned rounded
+    complexity pill tinted by class. Colours resolve at paint time via
+    ``get_theme`` so theme toggles repaint correctly (Wave 3 §1)."""
+
+    def __init__(self, theme_name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._theme_name = theme_name
+
+    def set_theme_name(self, name: str) -> None:
+        self._theme_name = name
+
+    def _theme(self) -> Theme:
+        return get_theme(self._theme_name)
+
+    def paint(
+        self, painter: QPainter | None, option: QStyleOptionViewItem, index: QModelIndex
+    ) -> None:
+        key = index.data(Qt.ItemDataRole.UserRole)
+        if painter is None or not isinstance(key, str) or key not in INFO:
+            # Category row (or unknown): default rendering.
+            super().paint(painter, option, index)
+            return
+
+        theme = self._theme()
+        avg = INFO[key].complexity.get("avg", "")
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(option.rect, QColor(theme.surface_raised))
+        elif option.state & QStyle.StateFlag.State_MouseOver:
+            painter.fillRect(option.rect, QColor(theme.surface))
+
+        rect = option.rect
+
+        # Complexity pill (right-aligned rounded rect: radius 9, 11px, pad 3/8).
+        pill_font = QFont(option.font)
+        pill_font.setPixelSize(11)
+        painter.setFont(pill_font)
+        fm = painter.fontMetrics()
+        pad_x, pad_y = 8, 3
+        pill_w = fm.horizontalAdvance(avg) + pad_x * 2
+        pill_h = fm.height() + pad_y * 2
+        pill_x = rect.right() - pill_w - 8
+        pill_y = rect.top() + (rect.height() - pill_h) // 2
+        pill_rect = QRect(pill_x, pill_y, pill_w, pill_h)
+
+        tint = QColor(getattr(theme, _complexity_token(avg)))
+        fill = QColor(tint)
+        fill.setAlpha(46)  # ~18% fill
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(pill_rect, 9, 9)
+        painter.setPen(tint)
+        painter.drawText(pill_rect, int(Qt.AlignmentFlag.AlignCenter), avg)
+
+        # Algorithm name (left), elided so it never underlaps the pill.
+        name = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        painter.setFont(QFont(option.font))
+        painter.setPen(QColor(theme.text))
+        name_rect = QRect(rect.left() + 4, rect.top(), pill_x - rect.left() - 8, rect.height())
+        elided = painter.fontMetrics().elidedText(
+            str(name), Qt.TextElideMode.ElideRight, name_rect.width()
+        )
+        painter.drawText(
+            name_rect,
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            elided,
+        )
+        painter.restore()
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        size = super().sizeHint(option, index)
+        if isinstance(index.data(Qt.ItemDataRole.UserRole), str):
+            size.setHeight(max(size.height(), 28))
+        return size
 
 
 class SuiteWindow(QMainWindow):
-    """Tabbed window hosting individual algorithm visualizers."""
+    """Single-window shell: sidebar + one algorithm visualizer (Wave 3)."""
 
     def __init__(self, *, on_home: Callable[[], None] | None = None) -> None:
         super().__init__()
@@ -24,36 +145,154 @@ class SuiteWindow(QMainWindow):
         self.setWindowTitle("PySort Visualizer")
         self.resize(1280, 900)
 
-        self._tabs = QTabWidget()
-        self._algo_tabs: dict[str, AlgorithmVisualizerBase] = {}
-        self._panes: dict[str, object] = {}
-        self._debug_dock: QDockWidget | None = None
-        for name in sorted(INFO.keys()):
-            info = INFO[name]
-            algo_func = REGISTRY[name]
-            visualizer = AlgorithmVisualizerBase(algo_info=info, algo_func=algo_func)
-            self._tabs.addTab(visualizer, name)
-            self._algo_tabs[name] = visualizer
-            pane = getattr(visualizer, "pane", None)
-            if pane is not None and hasattr(pane, "logical_elapsed_updated"):
-                pane.logical_elapsed_updated.connect(lambda _t, viz=visualizer: viz.canvas.update())
-            self._panes[name] = pane
-        self.setCentralWidget(self._tabs)
-        self._tabs.currentChanged.connect(self._refresh_debug_panel)
-
-        geometry = self._settings.value("main/geometry")
-        if geometry is not None:
-            self.restoreGeometry(geometry)
         theme = self._settings.value("ui/theme", "dark")
         if isinstance(theme, bytes):
             theme = theme.decode()
         self.current_theme = theme if theme in {"dark", "high-contrast"} else "dark"
+
+        boot_key = self._restore_selected_key()
+
+        # ONE visualizer replaces the 13-tab QTabWidget.
+        self._viz = AlgorithmVisualizerBase(algo_info=INFO[boot_key], algo_func=REGISTRY[boot_key])
+        pane = getattr(self._viz, "pane", None)
+        if pane is not None and hasattr(pane, "logical_elapsed_updated"):
+            pane.logical_elapsed_updated.connect(lambda _t: self._viz.canvas.update())
+
+        # Sidebar (QTreeWidget) with the complexity-pill delegate.
+        self._sidebar = QTreeWidget()
+        self._sidebar.setObjectName("algoSidebar")
+        self._sidebar.setFixedWidth(220)
+        self._sidebar.setHeaderHidden(True)
+        self._sidebar.setIndentation(12)
+        self._sidebar.setColumnCount(1)
+        self._sidebar_delegate = ComplexityDelegate(
+            theme_for_settings(self.current_theme).name, self._sidebar
+        )
+        self._sidebar.setItemDelegate(self._sidebar_delegate)
+        self._item_by_key: dict[str, QTreeWidgetItem] = {}
+        self._populate_sidebar()
+        self._sidebar.currentItemChanged.connect(self._on_sidebar_item_changed)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.addWidget(self._sidebar)
+        splitter.addWidget(self._viz)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setChildrenCollapsible(False)
+        self.setCentralWidget(splitter)
+
+        self._debug_dock: QDockWidget | None = None
+
+        geometry = self._settings.value("main/geometry")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+
         self.apply_theme(self.current_theme)
         self._build_menu()
 
-    def closeEvent(self, event: QCloseEvent | None) -> None:
-        self._settings.setValue("main/geometry", self.saveGeometry())
-        super().closeEvent(event)
+        # Reflect the boot algorithm in the sidebar WITHOUT re-triggering a swap
+        # (the viz was already constructed with boot_key).
+        self._select_key_silently(boot_key)
+
+    # ---------- construction helpers ----------
+
+    def _restore_selected_key(self) -> str:
+        stored = self._settings.value("single/selected_algo", _DEFAULT_ALGO)
+        if isinstance(stored, bytes):
+            stored = stored.decode()
+        if isinstance(stored, str) and stored in REGISTRY:
+            return stored
+        if _DEFAULT_ALGO in REGISTRY:
+            return _DEFAULT_ALGO
+        return sorted(REGISTRY.keys())[0]
+
+    def _populate_sidebar(self) -> None:
+        buckets: dict[str, list[str]] = {cat: [] for cat in _CATEGORY_ORDER}
+        for key in sorted(INFO.keys()):
+            buckets[_category_for(INFO[key])].append(key)
+        for category in _CATEGORY_ORDER:
+            keys = buckets.get(category) or []
+            if not keys:
+                continue
+            cat_item = QTreeWidgetItem([category])
+            cat_item.setFlags(cat_item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            font = cat_item.font(0)
+            font.setBold(True)
+            cat_item.setFont(0, font)
+            self._sidebar.addTopLevelItem(cat_item)
+            for key in keys:  # already sorted by registry key
+                child = QTreeWidgetItem([INFO[key].name])
+                child.setData(0, Qt.ItemDataRole.UserRole, key)
+                cat_item.addChild(child)
+                self._item_by_key[key] = child
+            cat_item.setExpanded(True)
+
+    # ---------- selection ----------
+
+    def _on_sidebar_item_changed(
+        self, current: QTreeWidgetItem | None, _previous: QTreeWidgetItem | None
+    ) -> None:
+        if current is None:
+            return
+        key = current.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(key, str):
+            return  # category row -> ignore
+        self._viz.set_algorithm(key, keep_dataset=True)
+        self._settings.setValue("single/selected_algo", key)
+
+    def _select_key_silently(self, key: str) -> None:
+        item = self._item_by_key.get(key)
+        if item is None:
+            return
+        self._sidebar.blockSignals(True)
+        self._sidebar.setCurrentItem(item)
+        self._sidebar.blockSignals(False)
+
+    def select_algorithm(self, key: str) -> None:
+        """Public helper (tests/automation): select an algorithm by registry key.
+
+        Drives the sidebar selection, which swaps the single visualizer.
+        """
+        item = self._item_by_key.get(key)
+        if item is not None:
+            self._sidebar.setCurrentItem(item)
+
+    @property
+    def viz(self) -> AlgorithmVisualizerBase:
+        """The single hosted visualizer."""
+        return self._viz
+
+    # ---------- theming ----------
+
+    def apply_theme(self, theme: str) -> None:
+        self.current_theme = theme if theme in {"dark", "high-contrast"} else "dark"
+        self._settings.setValue("ui/theme", self.current_theme)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_app_theme(app, theme_for_settings(self.current_theme))
+
+        if hasattr(self, "theme_action"):
+            self.theme_action.blockSignals(True)
+            self.theme_action.setChecked(self.current_theme == "high-contrast")
+            self.theme_action.blockSignals(False)
+
+        # Sidebar per-widget QSS + delegate repaint against the new theme.
+        tokens = theme_for_settings(self.current_theme)
+        self._sidebar.setStyleSheet(
+            f"QTreeWidget#algoSidebar {{ background: {tokens.surface};"
+            f" color: {tokens.text}; border: none;"
+            f" border-right: 1px solid {tokens.border}; outline: none; }}"
+            " QTreeWidget#algoSidebar::item { padding: 3px 4px; }"
+        )
+        self._sidebar_delegate.set_theme_name(tokens.name)
+        viewport = self._sidebar.viewport()
+        if viewport is not None:
+            viewport.update()
+
+        # Propagate the legacy key to the now-single visualizer.
+        self._viz.apply_theme(self.current_theme)
+
+    # ---------- menu ----------
 
     def _build_menu(self) -> None:
         menu_bar = self.menuBar()
@@ -80,27 +319,23 @@ class SuiteWindow(QMainWindow):
         self.debug_action.toggled.connect(self._toggle_debug_panel)
         view_menu.addAction(self.debug_action)
 
-    def apply_theme(self, theme: str) -> None:
-        self.current_theme = theme if theme in {"dark", "high-contrast"} else "dark"
-        self._settings.setValue("ui/theme", self.current_theme)
-        app = QApplication.instance()
-        if isinstance(app, QApplication):
-            apply_app_theme(app, theme_for_settings(self.current_theme))
+    def _on_theme_toggled(self, checked: bool) -> None:
+        self.apply_theme("high-contrast" if checked else "dark")
 
-        if hasattr(self, "theme_action"):
-            self.theme_action.blockSignals(True)
-            self.theme_action.setChecked(self.current_theme == "high-contrast")
-            self.theme_action.blockSignals(False)
+    def _go_home(self) -> None:
+        if self._on_home is not None:
+            self._on_home()
+        self.close()
 
-        for index in range(self._tabs.count()):
-            widget = self._tabs.widget(index)
-            if widget is None:
-                continue
-            if hasattr(widget, "apply_theme"):
-                widget.apply_theme(self.current_theme)
+    # ---------- debug dock (wired ONCE to the single viz) ----------
 
-    def pane_for(self, name: str):
-        return self._panes.get(name)
+    def _toggle_debug_panel(self, show: bool) -> None:
+        if show:
+            self._ensure_debug_dock()
+            if self._debug_dock is not None:
+                self._debug_dock.show()
+        elif self._debug_dock is not None:
+            self._debug_dock.hide()
 
     def _ensure_debug_dock(self) -> None:
         if self._debug_dock is not None:
@@ -110,47 +345,13 @@ class SuiteWindow(QMainWindow):
         dock.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
-        dock.hide()
+        pane = getattr(self._viz, "pane", None)
+        dock.setWidget(DebugPanel(pane) if pane is not None else QWidget())
         self._debug_dock = dock
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
 
-    def _toggle_debug_panel(self, show: bool) -> None:
-        if show:
-            self._ensure_debug_dock()
-            if self._debug_dock is not None:
-                self._refresh_debug_panel(self._tabs.currentIndex())
-                self._debug_dock.show()
-        else:
-            if self._debug_dock is not None:
-                self._debug_dock.hide()
+    # ---------- lifecycle ----------
 
-    def _refresh_debug_panel(self, index: int) -> None:
-        if self._debug_dock is None or not self._debug_dock.isVisible():
-            return
-        name = self._tabs.tabText(index)
-        pane = self.pane_for(name)
-        widget = DebugPanel(pane) if pane is not None else QWidget()
-        old = self._debug_dock.widget()
-        if old is not None:
-            old.deleteLater()
-        self._debug_dock.setWidget(widget)
-
-    def _on_theme_toggled(self, checked: bool) -> None:
-        theme = "high-contrast" if checked else "dark"
-        self.apply_theme(theme)
-
-    def _go_home(self) -> None:
-        if self._on_home is not None:
-            self._on_home()
-        self.close()
-
-    def focus_algorithm(self, name: str) -> None:
-        widget = self._algo_tabs.get(name)
-        if widget is None:
-            return
-        index = self._tabs.indexOf(widget)
-        if index >= 0:
-            self._tabs.setCurrentIndex(index)
-
-    def visualizer_for(self, name: str) -> AlgorithmVisualizerBase | None:
-        return self._algo_tabs.get(name)
+    def closeEvent(self, event: QCloseEvent | None) -> None:
+        self._settings.setValue("main/geometry", self.saveGeometry())
+        super().closeEvent(event)

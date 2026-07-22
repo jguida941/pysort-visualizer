@@ -60,6 +60,10 @@
       "failed": [],
       "status": "PASS"
     },
+    "tests/test_launcher.py": {
+      "failed": [],
+      "status": "PASS"
+    },
     "tests/test_metrics_core.py": {
       "failed": [],
       "status": "PASS"
@@ -80,7 +84,7 @@
     },
     "tests/test_private_guard.py": {
       "failed": [
-        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path29]",
+        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path30]",
         "tests/test_private_guard.py::test_tests_do_not_touch_privates[path7]"
       ],
       "status": "FAIL"
@@ -94,6 +98,10 @@
         "tests/test_shortcuts.py::test_key"
       ],
       "status": "FAIL"
+    },
+    "tests/test_sidebar.py": {
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_single_timing.py": {
       "failed": [],
@@ -124,6 +132,10 @@
       "status": "FAIL"
     },
     "tests/test_step_replay.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_theme_invariants.py": {
       "failed": [],
       "status": "PASS"
     },

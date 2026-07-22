@@ -59,6 +59,7 @@ from PIL import Image
 from PIL.ImageQt import fromqimage
 from PyQt6.QtCore import QRect, QSettings, QSize, Qt, QTimer
 from PyQt6.QtGui import (
+    QAction,
     QBrush,
     QColor,
     QFontDatabase,
@@ -74,28 +75,33 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
     QSlider,
     QSpinBox,
     QSplitter,
+    QTabWidget,
     QTextBrowser,
     QTextEdit,
+    QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from app.algos.registry import INFO, REGISTRY, AlgoInfo
 from app.core.step import Step
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_preset, get_presets
-from app.ui_shared.design_system import MIDNIGHT, PAPER
+from app.ui_shared.design_system import MIDNIGHT, PAPER, Theme, theme_for_settings
 from app.ui_shared.pane import Pane
 
 AlgorithmFunc = Callable[[list[int]], Iterator[Step]]
@@ -513,6 +519,17 @@ class AlgorithmVisualizerBase(QWidget):
     STEP_LIST_SAMPLE_RATE: int = 5
     STEP_LIST_MAX_ITEMS: int = 10_000
 
+    # Canvas legend chips (Wave 3 §5): caption -> Theme op_* token attribute.
+    LEGEND_OPS: list[tuple[str, str]] = [
+        ("Compare", "op_compare"),
+        ("Swap", "op_swap"),
+        ("Pivot", "op_pivot"),
+        ("Merge", "op_merge"),
+        ("Key", "op_key"),
+        ("Shift", "op_shift"),
+        ("Confirm", "op_confirm"),
+    ]
+
     @classmethod
     def benchmark_header(cls) -> list[str]:
         """Return a copy of the benchmark CSV header."""
@@ -622,13 +639,107 @@ class AlgorithmVisualizerBase(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
-        self.row_container = QWidget()
-        row = QHBoxLayout(self.row_container)
-        lbl_input = QLabel("Input (comma ints) or choose a preset:")
-        lbl_input.setObjectName("caption")
-        row.addWidget(lbl_input)
+        # ---- Row 1: transport toolbar (Wave 3 §3) ----
+        # NOTE: AlgorithmVisualizerBase is a QWidget (it is embedded in the
+        # compare splitter), not a QMainWindow, so the toolbar is added with
+        # layout.addWidget() rather than QMainWindow.addToolBar(). Everything
+        # else about it matches the design (non-movable, non-floatable, 16px).
+        self.toolbar = QToolBar()
+        self.toolbar.setObjectName("mainToolbar")
+        self.toolbar.setMovable(False)
+        self.toolbar.setFloatable(False)
+        self.toolbar.setIconSize(QSize(16, 16))
+
+        self.act_to_start = QAction("⏮", self)
+        self.act_to_start.setToolTip("Jump to start (Reset)")
+        self.act_step_back = QAction("⏴", self)
+        self.act_step_back.setToolTip("Step backward (Left Arrow)")
+        self.act_play = QAction("▶ Play", self)
+        self.act_play.setCheckable(True)
+        self.act_play.setToolTip("Play / Pause (Space)")
+        self.act_step_fwd = QAction("⏵", self)
+        self.act_step_fwd.setToolTip("Step forward (Right Arrow)")
+        self.act_to_end = QAction("⏭", self)
+        self.act_to_end.setToolTip("Jump to end")
+
+        # FPS control (reuses the existing slider + spinbox via a QWidgetAction)
+        fps_holder = QWidget()
+        fps_row = QHBoxLayout(fps_holder)
+        fps_row.setContentsMargins(4, 0, 4, 0)
+        fps_row.setSpacing(6)
+        fps_label = QLabel("FPS:")
+        fps_label.setObjectName("caption")
+        self.sld_fps = QSlider(Qt.Orientation.Horizontal)
+        self.sld_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
+        self.sld_fps.setValue(self.cfg.fps_default)
+        self.sld_fps.setMaximumWidth(160)
+        self.sld_fps.setToolTip("Adjust animation speed")
+        self.spn_fps = QSpinBox()
+        self.spn_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
+        self.spn_fps.setValue(self.cfg.fps_default)
+        self.spn_fps.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.spn_fps.setFixedWidth(64)
+        fps_row.addWidget(fps_label)
+        fps_row.addWidget(self.sld_fps)
+        fps_row.addWidget(self.spn_fps)
+        self.act_fps = QWidgetAction(self)
+        self.act_fps.setDefaultWidget(fps_holder)
+
+        self.act_show_values = QAction("Show values", self)
+        self.act_show_values.setCheckable(True)
+        self.act_show_values.setToolTip("Display array values above bars")
+        self.act_hud = QAction("HUD", self)
+        self.act_hud.setCheckable(True)
+        self.act_hud.setToolTip("Overlay the metrics HUD on the canvas")
+
+        toolbar_spacer = QWidget()
+        toolbar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        self.tbtn_export = QToolButton()
+        self.tbtn_export.setText("Export")
+        self.tbtn_export.setToolTip("Export the current run")
+        self.tbtn_export.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        export_menu = QMenu(self.tbtn_export)
+        for label, suffix in (("CSV", ".csv"), ("JSON", ".json"), ("PNG", ".png"), ("GIF", ".gif")):
+            act = export_menu.addAction(label)
+            if act is not None:
+                act.triggered.connect(lambda _checked=False, s=suffix: self._on_export_format(s))
+        self.tbtn_export.setMenu(export_menu)
+        self.act_benchmark = QAction("Benchmark", self)
+        self.act_benchmark.setToolTip("Run a performance benchmark")
+
+        self.toolbar.addAction(self.act_to_start)
+        self.toolbar.addAction(self.act_step_back)
+        self.toolbar.addAction(self.act_play)
+        self.toolbar.addAction(self.act_step_fwd)
+        self.toolbar.addAction(self.act_to_end)
+        self.toolbar.addSeparator()
+        self.toolbar.addAction(self.act_fps)
+        self.toolbar.addSeparator()
+        self.toolbar.addAction(self.act_show_values)
+        self.toolbar.addAction(self.act_hud)
+        self.toolbar.addWidget(toolbar_spacer)
+        self.toolbar.addWidget(self.tbtn_export)
+        self.toolbar.addAction(self.act_benchmark)
+
+        self.act_to_start.triggered.connect(lambda: self._seek_from_shortcut(0))
+        self.act_step_back.triggered.connect(self._on_step_back)
+        self.act_play.toggled.connect(self._on_play_toggled)
+        self.act_step_fwd.triggered.connect(self._on_step_forward)
+        self.act_to_end.triggered.connect(lambda: self._seek_from_shortcut(len(self._steps)))
+        self.act_show_values.toggled.connect(self.set_show_values)
+        self.act_hud.toggled.connect(self._on_hud_toggled)
+        self.act_benchmark.triggered.connect(self._on_benchmark)
+
+        root.addWidget(self.toolbar)
+
+        # ---- Row 2: dataset row (Wave 3 §3) ----
+        self.data_row = QWidget()
+        data_layout = QHBoxLayout(self.data_row)
+        data_layout.setContentsMargins(8, 8, 8, 8)
+        data_layout.setSpacing(8)
         self.le_input = QLineEdit()
-        self.le_input.setPlaceholderText("e.g. 5,2,9,1,5,6")
+        self.le_input.setPlaceholderText("Array (comma ints) or choose a preset — e.g. 5,2,9,1,5,6")
         self.le_input.setToolTip("Enter comma-separated integers")
         self.cmb_preset = QComboBox()
         self.cmb_preset.setToolTip("Select a dataset preset")
@@ -645,152 +756,149 @@ class AlgorithmVisualizerBase(QWidget):
         self.btn_random = QPushButton("Generate")
         self.btn_random.setToolTip("Generate random dataset")
         self.btn_random.setObjectName("primary")
+        data_layout.addWidget(self.le_input, 1)
+        data_layout.addWidget(self.cmb_preset)
+        data_layout.addWidget(self.le_seed)
+        data_layout.addWidget(self.btn_random)
+        root.addWidget(self.data_row)
 
-        self.btn_start = QPushButton("Start")
-        self.btn_start.setToolTip("Start sorting animation (S)")
-        self.btn_start.setObjectName("primary")
-
-        self.btn_pause = QPushButton("Pause")
-        self.btn_pause.setToolTip("Pause/Resume animation (Space)")
-
-        self.btn_reset = QPushButton("Reset")
-        self.btn_reset.setToolTip("Reset to initial array")
-
-        self.btn_export = QPushButton("Export")
-        self.btn_export.setToolTip("Export visualization data")
-
-        self.btn_benchmark = QPushButton("Benchmark")
-        self.btn_benchmark.setToolTip("Run performance benchmark")
-
-        row.addWidget(self.le_input)
-        row.addWidget(self.cmb_preset)
-        row.addWidget(self.le_seed)
-        row.addWidget(self.btn_random)
-        row.addWidget(self.btn_start)
-        row.addWidget(self.btn_pause)
-        row.addWidget(self.btn_reset)
-        row.addWidget(self.btn_export)
-        row.addWidget(self.btn_benchmark)
-        row.setSpacing(8)
-        row.setContentsMargins(8, 6, 8, 0)
-
-        self.speed_container = QWidget()
-        speed_row = QHBoxLayout(self.speed_container)
-        fps_label = QLabel("FPS:")
-        fps_label.setObjectName("caption")
-        speed_row.addWidget(fps_label)
-        self.sld_fps = QSlider(Qt.Orientation.Horizontal)
-        self.sld_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
-        self.sld_fps.setValue(self.cfg.fps_default)
-        self.sld_fps.setToolTip("Adjust animation speed")
-        speed_row.addWidget(self.sld_fps, 1)
-        self.spn_fps = QSpinBox()
-        self.spn_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
-        self.spn_fps.setValue(self.cfg.fps_default)
-        self.spn_fps.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.spn_fps.setFixedWidth(64)
-        speed_row.addWidget(self.spn_fps)
-        speed_row.setSpacing(8)
-        speed_row.setContentsMargins(8, 0, 8, 0)
-
+        # ---- Scrub row (Step x/y + slider) ----
         self.scrub_container = QWidget()
         scrub_row = QHBoxLayout(self.scrub_container)
         self.lbl_scrub = QLabel("Step: 0/0")
         self.lbl_scrub.setObjectName("caption")
         self.sld_scrub = QSlider(Qt.Orientation.Horizontal)
         self.sld_scrub.setRange(0, 0)
-        self.btn_step_fwd = QPushButton("▶")
-        self.btn_step_fwd.setToolTip("Step forward (Right Arrow)")
-        self.btn_step_fwd.setObjectName("icon_button")
-        self.btn_step_fwd.setMaximumWidth(32)
-
-        self.btn_step_back = QPushButton("◀")
-        self.btn_step_back.setToolTip("Step backward (Left Arrow)")
-        self.btn_step_back.setObjectName("icon_button")
-        self.btn_step_back.setMaximumWidth(32)
-        self.chk_labels = QCheckBox("Show values")
-        self.chk_labels.setToolTip("Display array values above bars")
-
-        icon_size = QSize(16, 16)
-        for btn in (
-            self.btn_random,
-            self.btn_start,
-            self.btn_pause,
-            self.btn_reset,
-            self.btn_export,
-            self.btn_benchmark,
-            self.btn_step_back,
-            self.btn_step_fwd,
-        ):
-            btn.setIconSize(icon_size)
-
         scrub_row.addWidget(self.lbl_scrub)
-        scrub_row.addWidget(self.sld_scrub)
-        scrub_row.addWidget(self.btn_step_back)
-        scrub_row.addWidget(self.btn_step_fwd)
-        scrub_row.addWidget(self.chk_labels)
+        scrub_row.addWidget(self.sld_scrub, 1)
         scrub_row.setSpacing(8)
-        scrub_row.setContentsMargins(8, 0, 8, 6)
+        scrub_row.setContentsMargins(8, 0, 8, 4)
+        root.addWidget(self.scrub_container)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.canvas = VisualizationCanvas(self._get_canvas_state, self.cfg)
-        self.canvas.set_show_labels(self._show_values)
-        splitter.addWidget(self.canvas)
-
+        # ---- Narration callout card (Wave 3 §5) ----
+        self.narration_card = QFrame()
+        self.narration_card.setObjectName("narrationCard")
+        narration_layout = QHBoxLayout(self.narration_card)
+        narration_layout.setContentsMargins(10, 6, 10, 6)
+        narration_layout.setSpacing(8)
+        self.narration_icon = QLabel("ℹ")
+        self.narration_icon.setObjectName("narrationIcon")
+        self.narration_icon.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.lbl_narration = QLabel()
         self.lbl_narration.setObjectName("narrationLabel")
         self.lbl_narration.setWordWrap(True)
         self.lbl_narration.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_narration.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.lbl_narration.setVisible(False)
         self.lbl_narration.setMaximumHeight(self.fontMetrics().height() * 2 + 12)
+        narration_layout.addWidget(self.narration_icon, 0)
+        narration_layout.addWidget(self.lbl_narration, 1)
+        self.narration_card.setVisible(False)
+        root.addWidget(self.narration_card)
 
-        right = QVBoxLayout()
-        right_w = QWidget()
-        self.right_panel = right_w
-        right_w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        right_w.setAutoFillBackground(True)
-        rp = right_w.palette()
-        rp.setColor(right_w.backgroundRole(), QColor(self.cfg.bg_color))
-        right_w.setPalette(rp)
-        right_w.setLayout(right)
+        # ---- Stat chips (Wave 3 §4) ----
+        self.stat_chips = QFrame()
+        self.stat_chips.setObjectName("statChips")
+        chips_layout = QHBoxLayout(self.stat_chips)
+        chips_layout.setContentsMargins(0, 0, 0, 0)
+        chips_layout.setSpacing(8)
+        self.chip_comparisons = QLabel()
+        self.chip_comparisons.setObjectName("chipComparisons")
+        self.chip_swaps = QLabel()
+        self.chip_swaps.setObjectName("chipSwaps")
+        self.chip_writes = QLabel()
+        self.chip_writes.setObjectName("chipWrites")
+        self.chip_steps = QLabel()
+        self.chip_steps.setObjectName("chipSteps")
+        self.chip_time = QLabel()
+        self.chip_time.setObjectName("chipTime")
+        self._stat_chip_specs = [
+            (self.chip_comparisons, "Comparisons"),
+            (self.chip_swaps, "Swaps"),
+            (self.chip_writes, "Writes"),
+            (self.chip_steps, "Steps"),
+            (self.chip_time, "Time"),
+        ]
+        for chip, _caption in self._stat_chip_specs:
+            chips_layout.addWidget(chip)
+        chips_layout.addStretch(1)
+        root.addWidget(self.stat_chips)
 
-        details_group = QGroupBox("Algorithm Details")
-        details_group.setFlat(True)
-        details_layout = QVBoxLayout()
-        details_layout.setContentsMargins(8, 8, 8, 8)
-        details_group.setLayout(details_layout)
+        # ---- Canvas card + inspector splitter (Wave 3 §5) ----
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        self.canvas_card = QFrame()
+        self.canvas_card.setObjectName("canvasCard")
+        canvas_layout = QVBoxLayout(self.canvas_card)
+        canvas_layout.setContentsMargins(12, 12, 12, 12)
+        canvas_layout.setSpacing(8)
+        self.canvas = VisualizationCanvas(self._get_canvas_state, self.cfg)
+        self.canvas.set_show_labels(self._show_values)
+        canvas_layout.addWidget(self.canvas, 1)
+
+        self.legend_row = QWidget()
+        legend_layout = QHBoxLayout(self.legend_row)
+        legend_layout.setContentsMargins(0, 0, 0, 0)
+        legend_layout.setSpacing(12)
+        self._legend_chips: list[tuple[QLabel, str, str]] = []
+        for caption, token in self.LEGEND_OPS:
+            chip = QLabel()
+            chip.setObjectName("legendChip")
+            legend_layout.addWidget(chip)
+            self._legend_chips.append((chip, caption, token))
+        legend_layout.addStretch(1)
+        canvas_layout.addWidget(self.legend_row)
+        splitter.addWidget(self.canvas_card)
+
+        self.inspector = QTabWidget()
+        self.inspector.setObjectName("inspector")
+        self.right_panel = self.inspector
         self.metadata_view = QTextBrowser()
         self.metadata_view.setOpenExternalLinks(True)
         self.metadata_view.setReadOnly(True)
         self.metadata_view.setMinimumHeight(180)
         self.metadata_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.metadata_view.setStyleSheet(f"background:{self._theme_style['card_bg']};")
-        details_layout.addWidget(self.metadata_view)
-        right.addWidget(details_group)
-
-        right.addWidget(QLabel("Steps"))
         self.lst_steps = QListWidget()
-        right.addWidget(self.lst_steps, 1)
-        right.addWidget(QLabel("Log"))
         self.txt_log = QTextEdit()
         self.txt_log.setReadOnly(True)
-        right.addWidget(self.txt_log, 1)
-        legend = QLabel(
-            "<b>Legend</b><br/>"
-            f"<span style='color:{self.cfg.key_color};'>■</span> Key  "
-            f"<span style='color:{self.cfg.shift_color};'>■</span> Shift  "
-            f"<span style='color:{self.cfg.cmp_color};'>■</span> Compare  "
-            f"<span style='color:{self.cfg.swap_color};'>■</span> Swap  "
-            f"<span style='color:{self.cfg.pivot_color};'>■</span> Pivot"
-        )
-        legend.setObjectName("legend")
-        legend.setWordWrap(True)
-        right.addWidget(legend)
-        splitter.addWidget(right_w)
+        self.inspector.addTab(self.metadata_view, "Details")
+        self.inspector.addTab(self.lst_steps, "Steps")
+        self.inspector.addTab(self.txt_log, "Log")
+        splitter.addWidget(self.inspector)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
-        splitter.setSizes([1_000_000, 250_000])
+        splitter.setSizes([1_000_000, 660_000])
+
+        # ---- Legacy transport controls: kept (hidden) so the existing state
+        # machine / slots / tests keep working; the visible controls now live
+        # in the toolbar (Wave 3 §3). ----
+        self._legacy_controls = QWidget()
+        legacy_layout = QVBoxLayout(self._legacy_controls)
+        legacy_layout.setContentsMargins(0, 0, 0, 0)
+        self.btn_start = QPushButton("Start")
+        self.btn_start.setObjectName("primary")
+        self.btn_pause = QPushButton("Pause")
+        self.btn_reset = QPushButton("Reset")
+        self.btn_export = QPushButton("Export")
+        self.btn_benchmark = QPushButton("Benchmark")
+        self.btn_step_fwd = QPushButton("▶")
+        self.btn_step_back = QPushButton("◀")
+        self.chk_labels = QCheckBox("Show values")
+        for _w in (
+            self.btn_start,
+            self.btn_pause,
+            self.btn_reset,
+            self.btn_export,
+            self.btn_benchmark,
+            self.btn_step_fwd,
+            self.btn_step_back,
+            self.chk_labels,
+        ):
+            legacy_layout.addWidget(_w)
+        self._legacy_controls.setVisible(False)
+        root.addWidget(self._legacy_controls)
+
+        root.addWidget(splitter, 1)
 
         mono_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         if mono_font.pointSize() > 0:
@@ -808,14 +916,6 @@ class AlgorithmVisualizerBase(QWidget):
             self.sld_fps,
             self.sld_scrub,
             self.btn_random,
-            self.btn_start,
-            self.btn_pause,
-            self.btn_reset,
-            self.btn_export,
-            self.btn_benchmark,
-            self.btn_step_back,
-            self.btn_step_fwd,
-            self.chk_labels,
             self.lst_steps,
             self.txt_log,
         ]
@@ -825,34 +925,200 @@ class AlgorithmVisualizerBase(QWidget):
             if is_macos:
                 w.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
 
-        root.addWidget(self.row_container)
-        root.addWidget(self.speed_container)
-        root.addWidget(self.scrub_container)
-        root.addWidget(self.lbl_narration)
-        root.addWidget(splitter)
         self._render_metadata()
 
-        # (optional) nice keyboard order; defer until widgets belong to this window
-        QWidget.setTabOrder(self.le_input, self.btn_random)
-        QWidget.setTabOrder(self.btn_random, self.btn_start)
-        QWidget.setTabOrder(self.btn_start, self.btn_pause)
-        QWidget.setTabOrder(self.btn_pause, self.btn_reset)
-        QWidget.setTabOrder(self.btn_reset, self.btn_export)
-        QWidget.setTabOrder(self.btn_export, self.sld_fps)
-        QWidget.setTabOrder(self.sld_fps, self.spn_fps)
-        QWidget.setTabOrder(self.spn_fps, self.sld_scrub)
-        QWidget.setTabOrder(self.sld_scrub, self.btn_step_back)
-        QWidget.setTabOrder(self.btn_step_back, self.btn_step_fwd)
+        QWidget.setTabOrder(self.le_input, self.cmb_preset)
+        QWidget.setTabOrder(self.cmb_preset, self.le_seed)
+        QWidget.setTabOrder(self.le_seed, self.btn_random)
+        QWidget.setTabOrder(self.btn_random, self.sld_scrub)
 
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
-        self.row_container.setVisible(self._show_controls)
-        self.speed_container.setVisible(self._show_controls)
+
+        # Toolbar / dataset / scrub / stat chips are single-mode chrome; hide
+        # them when embedded controls-off (compare mode uses the HUD instead).
+        self.toolbar.setVisible(self._show_controls)
+        self.data_row.setVisible(self._show_controls)
         self.scrub_container.setVisible(self._show_controls)
+        self.stat_chips.setVisible(self._show_controls)
+
+        if self._show_controls:
+            hud_raw = self._settings.value("single/hud_visible", 0)
+            try:
+                hud_on = bool(int(hud_raw))
+            except (TypeError, ValueError):
+                hud_on = False
+            self._hud_visible = hud_on
+            self.act_hud.blockSignals(True)
+            self.act_hud.setChecked(hud_on)
+            self.act_hud.blockSignals(False)
 
         # The app-wide stylesheet is owned by the host window (apply_app_theme);
-        # here we only sync canvas/legend/metadata colors to the stored theme.
+        # here we only sync canvas/card/chip/legend colors to the stored theme.
         self.apply_theme(self._theme)
+
+    # ---------- Wave 3: algorithm swap (§2) ----------
+
+    def set_algorithm(self, key: str, keep_dataset: bool = True) -> None:
+        """Swap the visualized algorithm in place (Wave 3 §2).
+
+        Reuses the existing prime/reset path (the same ``_set_array`` /
+        ``_on_randomize`` used by Reset / Generate) so the widget lands in the
+        exact state a fresh Reset would: step index, metrics, checkpoints,
+        narration and canvas highlights all cleared. With ``keep_dataset=True``
+        the SAME initial array is replayed (apples-to-apples teaching); with
+        ``keep_dataset=False`` a new dataset is generated from the current
+        preset + seed.
+        """
+        if key not in REGISTRY or key not in INFO:
+            raise KeyError(f"Unknown algorithm: {key!r}")
+        self.pane.pause()
+        self.algo_info = INFO[key]
+        self.algo_func = REGISTRY[key]
+        self.title = self.algo_info.name
+        self._step_source = None
+        self._confirm_progress = -1
+        if keep_dataset:
+            if self._initial_array:
+                # Replay a COPY of the same initial array through the reset path.
+                self._set_array(list(self._initial_array), persist=False)
+        else:
+            self._on_randomize()
+        self._render_metadata()
+        self._set_narration()
+        self._render_chips()
+        self._update_ui_state("idle")
+
+    # ---------- Wave 3: toolbar / chips / cards ----------
+
+    def _theme_tokens(self) -> Theme:
+        """Resolve the active Theme token bundle from the stored legacy literal."""
+        return theme_for_settings(self._theme)
+
+    def _on_play_toggled(self, checked: bool) -> None:
+        try:
+            if checked and not self.pane.is_running:
+                self._on_start()
+            elif not checked and self.pane.is_running:
+                self._transport_toggle_pause()
+        finally:
+            # Reflect the real playback state (play is a no-op with no data).
+            running = self.pane.is_running
+            if self.act_play.isChecked() != running:
+                self.act_play.blockSignals(True)
+                self.act_play.setChecked(running)
+                self.act_play.blockSignals(False)
+            self.act_play.setText("⏸ Pause" if running else "▶ Play")
+
+    def _on_hud_toggled(self, checked: bool) -> None:
+        self.set_show_hud(checked)
+        self._settings.setValue("single/hud_visible", int(bool(checked)))
+
+    def _on_export_format(self, suffix: str) -> None:
+        """Export a single format chosen from the toolbar Export ▾ menu."""
+        if suffix != ".png" and not self._steps:
+            self._warn("No steps to export yet.")
+            return
+        filters = {
+            ".csv": "CSV (*.csv)",
+            ".json": "JSON (*.json)",
+            ".png": "PNG (*.png)",
+            ".gif": "GIF (*.gif)",
+        }
+        options = QFileDialog.Option.DontUseNativeDialog
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export", f"steps{suffix}", filters[suffix], options=options
+        )
+        if not path:
+            return
+        try:
+            if not path.lower().endswith(suffix):
+                path = f"{path}{suffix}"
+            if suffix == ".csv":
+                self._export_csv(path)
+                summary = f"CSV ({len(self._steps)} rows)"
+            elif suffix == ".json":
+                self._export_json(path)
+                summary = "JSON trace"
+            elif suffix == ".png":
+                self._export_png(path)
+                summary = "PNG snapshot"
+            else:
+                self._export_gif(path)
+                summary = "GIF animation"
+            self.txt_log.append(f"Exported {summary} to {path}")
+        except Exception as exc:
+            self._error(str(exc))
+
+    def _render_chips(self) -> None:
+        """Refresh the stat chips from the SAME state dict as the canvas HUD."""
+        if getattr(self, "chip_comparisons", None) is None:
+            return
+        theme = self._theme_tokens()
+        metrics = self._get_canvas_state()["metrics"]
+        total = metrics.get("total_steps", 0)
+        values = {
+            "Comparisons": str(metrics.get("comparisons", 0)),
+            "Swaps": str(metrics.get("swaps", 0)),
+            "Writes": str(metrics.get("writes", 0)),
+            "Steps": f"{metrics.get('step_idx', 0)}/{total}",
+            "Time": f"{metrics.get('elapsed_s', 0.0):.2f}s",
+        }
+        for chip, caption in self._stat_chip_specs:
+            chip.setText(
+                f'<span style="color:{theme.text_secondary};font-size:11px;">{caption}</span>'
+                f'&nbsp;<span style="color:{theme.text};font-family:monospace;">'
+                f"{values[caption]}</span>"
+            )
+
+    def _render_legend_chips(self) -> None:
+        if not getattr(self, "_legend_chips", None):
+            return
+        theme = self._theme_tokens()
+        for chip, caption, token in self._legend_chips:
+            color = getattr(theme, token)
+            chip.setText(
+                f'<span style="color:{color};">■</span> '
+                f'<span style="color:{theme.text_secondary};">{caption}</span>'
+            )
+
+    def _apply_custom_styles(self) -> None:
+        """Per-widget QSS for Wave 3 objectNames the global sheet does not own
+        yet (#statChips + chips, #canvasCard, #narrationCard, legend chips).
+
+        Built from get_theme() tokens and re-applied on every apply_theme() so
+        theme toggles repaint correctly. Reported to the conductor as the
+        mechanism; these rules can later migrate into the global sheet.
+        """
+        if getattr(self, "stat_chips", None) is None:
+            return
+        theme = self._theme_tokens()
+        self.stat_chips.setStyleSheet(
+            "QFrame#statChips { background: transparent; border: none; }"
+            " QFrame#statChips QLabel {"
+            f" background: {theme.surface_raised};"
+            f" border: 1px solid {theme.border_subtle};"
+            " border-radius: 12px; padding: 4px 10px; }"
+        )
+        self.canvas_card.setStyleSheet(
+            "QFrame#canvasCard {"
+            f" background: {theme.surface};"
+            f" border: 1px solid {theme.border_subtle};"
+            f" border-radius: {theme.radius_card}px; }}"
+        )
+        self.legend_row.setStyleSheet("background: transparent;")
+        self.narration_card.setStyleSheet(
+            "QFrame#narrationCard {"
+            f" background: {theme.surface_raised};"
+            f" border-left: 3px solid {theme.accent};"
+            f" border-radius: {theme.radius_control}px; }}"
+            f" QLabel#narrationIcon {{ color: {theme.accent}; font-weight: 600;"
+            " background: transparent; }"
+            f" QLabel#narrationLabel {{ color: {theme.text_secondary};"
+            " background: transparent; }"
+        )
+        self._render_legend_chips()
+        self._render_chips()
 
     def _render_metadata(self) -> None:
         if self.metadata_view is None:
@@ -925,6 +1191,10 @@ class AlgorithmVisualizerBase(QWidget):
             self.chk_labels.blockSignals(True)
             self.chk_labels.setChecked(self._show_values)
             self.chk_labels.blockSignals(False)
+        with suppress(AttributeError):
+            self.act_show_values.blockSignals(True)
+            self.act_show_values.setChecked(self._show_values)
+            self.act_show_values.blockSignals(False)
         self._settings.setValue("viz/show_values", int(self._show_values))
 
     def show_values(self) -> bool:
@@ -1035,6 +1305,7 @@ class AlgorithmVisualizerBase(QWidget):
             )
         self._update_legend_text()
         self._apply_stylesheet()
+        self._apply_custom_styles()
         self.canvas.update()
         self._render_metadata()
 
@@ -1209,8 +1480,12 @@ class AlgorithmVisualizerBase(QWidget):
         message = text.strip() if isinstance(text, str) else ""
         if not message and self._narration_default:
             message = self._narration_default
-        self.lbl_narration.setVisible(bool(message))
         self.lbl_narration.setText(message)
+        card = getattr(self, "narration_card", None)
+        if card is not None:
+            card.setVisible(bool(message))
+        else:
+            self.lbl_narration.setVisible(bool(message))
 
     # ---------- UI state machine
 
@@ -1239,6 +1514,19 @@ class AlgorithmVisualizerBase(QWidget):
         self.sld_scrub.setEnabled(allow_scrub)
         self.btn_step_fwd.setEnabled(manual_forward_available)
         self.btn_step_back.setEnabled(can_start_new and self._step_idx > 0)
+
+        # Mirror the state onto the Wave 3 toolbar actions (single mode).
+        if hasattr(self, "act_play"):
+            self.act_play.blockSignals(True)
+            self.act_play.setChecked(running)
+            self.act_play.blockSignals(False)
+            self.act_play.setText("⏸ Pause" if running else "▶ Play")
+            self.act_step_fwd.setEnabled(manual_forward_available)
+            self.act_step_back.setEnabled(can_start_new and self._step_idx > 0)
+            self.act_to_start.setEnabled(can_start_new and bool(self._initial_array))
+            self.act_to_end.setEnabled(allow_scrub)
+            self.act_benchmark.setEnabled(can_start_new)
+            self.tbtn_export.setEnabled(can_start_new and has_steps)
 
     # ---------- state and metrics
 
@@ -1303,6 +1591,7 @@ class AlgorithmVisualizerBase(QWidget):
         self.canvas.update()
         self._update_ui_state("idle")
         self._update_scrub_ui()
+        self._render_chips()
 
     def _append_checkpoint(self, step_idx: int) -> None:
         # store array snapshot and metrics
@@ -1730,6 +2019,7 @@ class AlgorithmVisualizerBase(QWidget):
         self._step_idx = len(self._steps)
         self._update_scrub_ui()
         self.canvas.update()
+        self._render_chips()
         self._set_narration(narration)
 
     def _record_benchmark_snapshot(self) -> None:
@@ -1961,6 +2251,7 @@ class AlgorithmVisualizerBase(QWidget):
         self._rebuild_step_list_after_seek(target_idx)
         self._update_scrub_ui()
         self.canvas.update()
+        self._render_chips()
 
         if target_idx == 0:
             self._set_narration()

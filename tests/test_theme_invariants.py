@@ -51,7 +51,13 @@ def qapp() -> Generator[QApplication, None, None]:
 def clean_settings() -> Generator[QSettings, None, None]:
     """Snapshot and restore the QSettings keys these invariants touch."""
     settings = QSettings(ORG_NAME, APP_NAME)
-    keys = ("ui/theme", "viz/last_input", "viz/preset")
+    keys = (
+        "ui/theme",
+        "viz/last_input",
+        "viz/preset",
+        "single/selected_algo",
+        "single/hud_visible",
+    )
     saved = {key: settings.value(key) for key in keys}
     yield settings
     for key, value in saved.items():
@@ -260,14 +266,9 @@ class TestNoStaleThemeResidue:
             offenders += sweep_stylesheets(window, stale_hexes_for(theme))
         assert not offenders, offenders
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Known bug (codex Wave-2 round-2 #2, pre-existing at af1d6b0): "
-        "legend QLabel is never re-rendered on theme change (self.legend_label "
-        "never assigned). Wave 3 replaces the legend with canvas-card chips; "
-        "when this XPASSes, delete the marker.",
-    )
     def test_suite_rich_text(self, qapp: QApplication, clean_settings: QSettings) -> None:
+        # Was strict-xfail (legend bug, codex W2-r2 #2); Wave 3's legend chips
+        # fixed it — XPASS witnessed at integration, marker retired.
         from app.ui_single.window import SuiteWindow
 
         window = SuiteWindow()
@@ -277,11 +278,9 @@ class TestNoStaleThemeResidue:
             offenders += sweep_rich_text(window, stale_hexes_for(theme))
         assert not offenders, offenders
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Same legend bug via the compare panes' detail panels.",
-    )
     def test_compare_rich_text(self, qapp: QApplication, clean_settings: QSettings) -> None:
+        # Was strict-xfail (same legend bug via compare detail panels); fixed
+        # by Wave 3 — XPASS witnessed at integration, marker retired.
         from app.ui_compare.window import CompareWindow
 
         window = CompareWindow()
@@ -308,6 +307,37 @@ class TestVizConfigTracksTheme:
             for viz in window.findChildren(AlgorithmVisualizerBase):
                 for key, value in THEME_PRESETS[literal]["cfg"].items():
                     assert getattr(viz.cfg, key) == value, (literal, key)
+
+
+# ---------------------------------------------------- Wave-3 structural pins
+
+
+class TestWave3Structure:
+    def test_exactly_one_visualizer_instance(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """Wave-3 contract: the 13-tab window collapsed to ONE visualizer +
+        sidebar. A second instance appearing again = architectural regression."""
+        from app.core.base import AlgorithmVisualizerBase
+        from app.ui_single.window import SuiteWindow
+
+        window = SuiteWindow()
+        assert len(window.findChildren(AlgorithmVisualizerBase)) == 1
+
+    def test_selected_algo_persistence_discipline(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """single/selected_algo only ever stores registry keys; switching keeps
+        the dataset (the apples-to-apples teaching contract)."""
+        from app.algos.registry import REGISTRY
+        from app.ui_single.window import SuiteWindow
+
+        window = SuiteWindow()
+        before = list(window.viz._initial_array)
+        window.select_algorithm("Merge Sort")
+        assert clean_settings.value("single/selected_algo") in REGISTRY
+        assert clean_settings.value("single/selected_algo") == "Merge Sort"
+        assert list(window.viz._initial_array) == before
 
 
 # ------------------------------------------------------- hex-literal ratchet

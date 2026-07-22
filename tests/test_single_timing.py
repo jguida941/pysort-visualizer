@@ -18,8 +18,9 @@ def single_window(qapp):  # noqa: F811
 def test_single_manual_step_updates_logical_time(single_window, qtbot):  # noqa: F811
     names = sorted(INFO.keys())
     target = names[0]
-    viz = single_window.visualizer_for(target)
-    pane = single_window.pane_for(target)
+    single_window.select_algorithm(target)
+    viz = single_window.viz
+    pane = viz.pane
     assert pane is not None
     assert viz is not None
 
@@ -38,8 +39,9 @@ def test_single_manual_step_updates_logical_time(single_window, qtbot):  # noqa:
 def test_single_play_pause_updates_wall_clock(single_window, qtbot):  # noqa: F811
     names = sorted(INFO.keys())
     target = names[0]
-    viz = single_window.visualizer_for(target)
-    pane = single_window.pane_for(target)
+    single_window.select_algorithm(target)
+    viz = single_window.viz
+    pane = viz.pane
     assert pane is not None
     assert viz is not None
 
@@ -60,8 +62,9 @@ def test_single_play_pause_updates_wall_clock(single_window, qtbot):  # noqa: F8
 def test_single_slider_scrub_updates_logical_time(single_window, qtbot):  # noqa: F811
     names = sorted(INFO.keys())
     target = names[0]
-    viz = single_window.visualizer_for(target)
-    pane = single_window.pane_for(target)
+    single_window.select_algorithm(target)
+    viz = single_window.viz
+    pane = viz.pane
     assert pane is not None
     assert viz is not None
 

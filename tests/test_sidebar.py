@@ -1,0 +1,136 @@
+"""Wave 3 (S1.4) tests: sidebar shell, set_algorithm, chips, persistence.
+
+Constructs :class:`SuiteWindow` offscreen. Snapshots and restores every
+QSettings key touched so the developer's stored prefs are never clobbered.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Generator
+
+import pytest
+from PyQt6.QtCore import QSettings, Qt
+
+from app.algos.registry import INFO, REGISTRY, load_all_algorithms
+from app.ui_shared.constants import APP_NAME, ORG_NAME
+from app.ui_single.window import SuiteWindow
+
+load_all_algorithms()
+
+
+@pytest.fixture()
+def clean_settings() -> Generator[QSettings, None, None]:
+    """Snapshot and restore the QSettings keys the single window touches."""
+    settings = QSettings(ORG_NAME, APP_NAME)
+    keys = (
+        "ui/theme",
+        "single/selected_algo",
+        "single/hud_visible",
+        "main/geometry",
+        "viz/last_input",
+        "viz/preset",
+        "viz/seed",
+        "viz/fps",
+        "viz/show_values",
+    )
+    saved = {key: settings.value(key) for key in keys}
+    yield settings
+    for key, value in saved.items():
+        if value is None:
+            settings.remove(key)
+        else:
+            settings.setValue(key, value)
+    settings.sync()
+
+
+def _last_value(label) -> str:
+    """Return the trailing <span> payload of a stat chip's rich text."""
+    spans = re.findall(r">([^<]+)</span>", label.text())
+    return spans[-1] if spans else ""
+
+
+def test_sidebar_populates_13_algos_in_3_categories(qapp, clean_settings) -> None:
+    window = SuiteWindow()
+    try:
+        sidebar = window._sidebar
+        categories = [
+            sidebar.topLevelItem(i).text(0) for i in range(sidebar.topLevelItemCount())
+        ]
+        assert categories == ["Comparison", "Non-comparison", "Hybrid"]
+
+        keys: list[str] = []
+        for i in range(sidebar.topLevelItemCount()):
+            top = sidebar.topLevelItem(i)
+            # Categories are not selectable.
+            assert not (top.flags() & Qt.ItemFlag.ItemIsSelectable)
+            for j in range(top.childCount()):
+                key = top.child(j).data(0, Qt.ItemDataRole.UserRole)
+                assert key in REGISTRY
+                keys.append(key)
+
+        assert len(keys) == len(INFO) == 13
+        assert len(set(keys)) == 13
+    finally:
+        window.close()
+
+
+def test_set_algorithm_keeps_dataset(qapp, clean_settings) -> None:
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        dataset = [5, 3, 8, 1, 9, 2, 7, 4]
+        viz.prime_external_run(dataset)
+        viz.pane.reset()
+
+        before = list(viz._initial_array)
+        # Advance a few steps so the switch has real state to clear.
+        for _ in range(5):
+            viz.pane.step_forward()
+        assert viz.player_step_index() > 0
+
+        viz.set_algorithm("Quick Sort", keep_dataset=True)
+
+        # Same initial array replayed; state identical to a fresh Reset.
+        assert list(viz._initial_array) == before
+        assert viz.title == "Quick Sort"
+        assert viz.player_step_index() == 0
+        assert viz._comparisons == 0
+        assert viz._swaps == 0
+        assert viz._writes == 0
+    finally:
+        window.close()
+
+
+def test_selected_algo_persists_round_trip(qapp, clean_settings) -> None:
+    first = SuiteWindow()
+    try:
+        first.select_algorithm("Heap Sort")
+        assert first.viz.title == "Heap Sort"
+        first._settings.sync()  # flush the write to disk
+    finally:
+        first.close()
+
+    second = SuiteWindow()
+    try:
+        assert second.viz.title == "Heap Sort"
+    finally:
+        second.close()
+
+
+def test_chips_update_after_stepping(qapp, clean_settings) -> None:
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        viz.prime_external_run([5, 2, 9, 1, 5, 6, 3, 8])
+        viz.pane.reset()
+        for _ in range(10):
+            viz.pane.step_forward()
+
+        assert _last_value(viz.chip_comparisons) == str(viz._comparisons)
+        assert _last_value(viz.chip_swaps) == str(viz._swaps)
+        assert _last_value(viz.chip_writes) == str(viz._writes)
+        # The steps chip tracks the player position.
+        assert _last_value(viz.chip_steps).startswith(str(viz.player_step_index()))
+    finally:
+        window.close()
