@@ -82,10 +82,25 @@ shortcuts ERROR pre-existing at HEAD, baseline regenerated (explicitly: re-index
 3 new files; hides nothing). Screenshot matrix clean; a dark FPS-cluster box seen ONLY
 in the script run with real user QSettings — proven NOT reproducible (isolated grab,
 exact-sequence replication, pixel sample all correct) → verify live at W4 close-out.
-**VR-1 (OPEN, real): test_visualizer_replay logical_seconds()==0.0 after run-3 finish,
-~25% of fresh-process runs on the W3 tree, 0/10 at pre-W3 HEAD — a W3-introduced race.
-Debugger lane dispatched; fix folds with the W3 codex round findings. Gate baseline
-records the file PASS so the intermittent FAIL stays a live alarm — do NOT re-baseline.**
+**VR-1 RESOLVED** (debugger lane, trace-proven): a PRE-EXISTING race exposed by W3
+timing, not W3-introduced — `textChanged` fired on the programmatic `setText` in
+`_restore_preferences`, arming the 1.5s auto-apply debounce whose `_set_array` landed
+in run-3's post-finish window and zeroed the player. Fix: `textEdited` (user edits
+only). 35/35 + 6/6 + 3/3 fresh-process green.
+**W3 codex round 1: reject, 5 findings — ALL folded** (same commit): #1 toolbar
+step-forward enable now includes dataset-present (parity with the lazy-priming
+shortcut); #2 set_algorithm clears _benchmark_last_snapshot (stale-snapshot export
+lie); #3 chips re-render on pane.logical_elapsed_updated (Time chip was one step
+behind; also fixes scrub ordering); #4 finish-sweep timer tracked + cancelled on
+reset/switch, negative-sentinel tick guarded (zombie "Array sorted!" killed);
+#5 ui_single/window.py loads the registry at import (boot-crash parity with compare).
+Four review-pins added to test_sidebar.py. Compare containment shipped in the same
+fold (user reports): canvasCard inert in compare (triple-rectangle killed), legend
+row single-mode-only, inspector tabs scroll instead of eliding to "Deta…", focus
+border selector-scoped to the visualizer class (descendant-propagation double-border,
+pre-existing). Launcher hero block optically centered for fullscreen (29f5b88).
+HUD left/right asymmetry investigated: intentional (pane HUD hides while its Details
+panel is open — window.py:532), no change.
 docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector); line refs verified at 5353de3.
 Preserve the Wave-2 contracts through the rebuild: SuiteWindow keyword-only on_home +
 Home-first menu action; apply_theme drives apply_app_theme(theme_for_settings(...)) then

@@ -1122,10 +1122,13 @@ class CompareWindow(QMainWindow):
         if not hasattr(self._view, "_left") or not hasattr(self._view, "_right"):
             return
 
-        # Add visual border to focused pane (accent from the active theme token)
+        # Add visual border to focused pane (accent from the active theme token).
+        # Selector-scoped to the visualizer class: a bare declaration would
+        # propagate to descendant widgets and draw a second copy of the border
+        # around the canvas (the "double rectangle" artifact).
         accent = theme_for_settings(self.current_theme).accent
-        active = f"border: 2px solid {accent};"
-        inactive = "border: 1px solid transparent;"
+        active = f"AlgorithmVisualizerBase {{ border: 2px solid {accent}; }}"
+        inactive = "AlgorithmVisualizerBase { border: 1px solid transparent; }"
         if self._focused_pane == "left":
             self._view._left.visualizer.setStyleSheet(active)
             self._view._right.visualizer.setStyleSheet(inactive)

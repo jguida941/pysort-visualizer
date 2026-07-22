@@ -17,12 +17,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.algos.registry import INFO, REGISTRY, AlgoInfo
+from app.algos.registry import INFO, REGISTRY, AlgoInfo, load_all_algorithms
 from app.core.base import AlgorithmVisualizerBase
 from app.ui_shared.constants import APP_NAME, ORG_NAME
 from app.ui_shared.debug_panel import DebugPanel
 from app.ui_shared.design_system import Theme, get_theme, theme_for_settings
 from app.ui_shared.professional_theme import apply_app_theme
+
+# Wave 3 boots by indexing INFO[selected]; direct construction before app.app
+# ran must not crash on an empty registry (review finding #5; parity with
+# ui_compare/window.py which has done this since compare existed).
+load_all_algorithms()
 
 # Sidebar categories (Wave 3 §1). Order is fixed; children are sorted by key.
 _CATEGORY_ORDER = ("Comparison", "Non-comparison", "Hybrid")

@@ -560,6 +560,7 @@ class AlgorithmVisualizerBase(QWidget):
         self.legend_label: QLabel | None = None
         self.metadata_view: QTextBrowser | None = None
         self._hud_visible = True
+        self._finish_timer: QTimer | None = None
         self._show_values = False
         self._external_total_steps = 0
         self._precomputed_steps: list[Step] | None = None
@@ -621,6 +622,11 @@ class AlgorithmVisualizerBase(QWidget):
             on_finished=self._start_finish_animation,
         )
         self.transport = _VisualizerTransport(self)
+        # Refresh the stat chips AFTER the player has recorded logical time for
+        # a step/seek — rendering only at the step-apply sites reads a clock
+        # that is one step behind (Wave-3 review finding #3). No-op in compare
+        # mode (chips are single-mode chrome).
+        self.pane.logical_elapsed_updated.connect(self._on_logical_elapsed_for_chips)
 
         self._build_ui()
         self._rebind()
@@ -851,6 +857,13 @@ class AlgorithmVisualizerBase(QWidget):
 
         self.inspector = QTabWidget()
         self.inspector.setObjectName("inspector")
+        # Compare reparents this into a narrow detail area where the tab titles
+        # truncated to "Deta…/Ste…/L…" (user report): keep full titles and let
+        # the tab bar scroll instead of eliding.
+        tab_bar = self.inspector.tabBar()
+        if tab_bar is not None:
+            tab_bar.setElideMode(Qt.TextElideMode.ElideNone)
+            tab_bar.setUsesScrollButtons(True)
         self.right_panel = self.inspector
         self.metadata_view = QTextBrowser()
         self.metadata_view.setOpenExternalLinks(True)
@@ -941,6 +954,10 @@ class AlgorithmVisualizerBase(QWidget):
         self.data_row.setVisible(self._show_controls)
         self.scrub_container.setVisible(self._show_controls)
         self.stat_chips.setVisible(self._show_controls)
+        # Compare panes carry the HUD instead; the legend chips row rendered as
+        # cramped boxed cells inside compare's pane chrome (user report) —
+        # single-mode chrome until Wave 4 restyles compare properly.
+        self.legend_row.setVisible(self._show_controls)
 
         if self._show_controls:
             hud_raw = self._settings.value("single/hud_visible", 0)
@@ -973,11 +990,16 @@ class AlgorithmVisualizerBase(QWidget):
         if key not in REGISTRY or key not in INFO:
             raise KeyError(f"Unknown algorithm: {key!r}")
         self.pane.pause()
+        self._stop_finish_animation()  # a stale sweep must not outlive the switch
         self.algo_info = INFO[key]
         self.algo_func = REGISTRY[key]
         self.title = self.algo_info.name
         self._step_source = None
         self._confirm_progress = -1
+        # The snapshot describes the PREVIOUS algorithm's run; keeping it would
+        # let Benchmark export old visual metrics under the new algorithm's
+        # name (Wave-3 review finding #2).
+        self._benchmark_last_snapshot = None
         if keep_dataset:
             if self._initial_array:
                 # Replay a COPY of the same initial array through the reset path.
@@ -1050,6 +1072,9 @@ class AlgorithmVisualizerBase(QWidget):
         except Exception as exc:
             self._error(str(exc))
 
+    def _on_logical_elapsed_for_chips(self, _seconds: float) -> None:
+        self._render_chips()
+
     def _render_chips(self) -> None:
         """Refresh the stat chips from the SAME state dict as the canvas HUD."""
         if getattr(self, "chip_comparisons", None) is None:
@@ -1100,12 +1125,20 @@ class AlgorithmVisualizerBase(QWidget):
             f" border: 1px solid {theme.border_subtle};"
             " border-radius: 12px; padding: 4px 10px; }"
         )
-        self.canvas_card.setStyleSheet(
-            "QFrame#canvasCard {"
-            f" background: {theme.surface};"
-            f" border: 1px solid {theme.border_subtle};"
-            f" border-radius: {theme.radius_card}px; }}"
-        )
+        if self._show_controls:
+            self.canvas_card.setStyleSheet(
+                "QFrame#canvasCard {"
+                f" background: {theme.surface};"
+                f" border: 1px solid {theme.border_subtle};"
+                f" border-radius: {theme.radius_card}px; }}"
+            )
+        else:
+            # Compare mode: the pane container + focus border already frame the
+            # canvas — a third card border reads as a triple rectangle around
+            # the focused pane (user report). Card goes visually inert.
+            self.canvas_card.setStyleSheet(
+                "QFrame#canvasCard { background: transparent; border: none; }"
+            )
         self.legend_row.setStyleSheet("background: transparent;")
         self.narration_card.setStyleSheet(
             "QFrame#narrationCard {"
@@ -1336,7 +1369,12 @@ class AlgorithmVisualizerBase(QWidget):
         self.spn_fps.valueChanged.connect(self._on_fps_changed)
         self.btn_export.clicked.connect(self._on_export)
         self.btn_benchmark.clicked.connect(self._on_benchmark)
-        self.le_input.textChanged.connect(self._on_input_changed)
+        # Arm the auto-apply debounce on genuine user edits only. textEdited
+        # (unlike textChanged) does NOT fire on programmatic setText, so the
+        # persisted-input restore in _restore_preferences no longer schedules a
+        # 1.5s-later _set_array that would clobber a completed/in-progress run
+        # (VR-1: zeroed Player._logical_accum + step_idx in the post-finish window).
+        self.le_input.textEdited.connect(self._on_input_changed)
         self.le_input.editingFinished.connect(
             lambda: self._settings.setValue("viz/last_input", self.le_input.text())
         )
@@ -1510,7 +1548,12 @@ class AlgorithmVisualizerBase(QWidget):
         self.btn_benchmark.setEnabled(can_start_new)
 
         allow_scrub = can_start_new and has_steps
-        manual_forward_available = can_start_new and (has_steps or self._step_source is not None)
+        # A dataset alone is enough for manual stepping: _transport_step_forward
+        # lazy-primes via _ensure_run_is_ready, so the toolbar must agree with
+        # the keyboard shortcut (Wave-3 review finding #1).
+        manual_forward_available = can_start_new and (
+            has_steps or self._step_source is not None or bool(self._initial_array)
+        )
         self.sld_scrub.setEnabled(allow_scrub)
         self.btn_step_fwd.setEnabled(manual_forward_available)
         self.btn_step_back.setEnabled(can_start_new and self._step_idx > 0)
@@ -1558,6 +1601,7 @@ class AlgorithmVisualizerBase(QWidget):
     def _set_array(self, arr: list[int], *, persist: bool = True) -> None:
         if not arr:
             raise ValueError("Array cannot be empty")
+        self._stop_finish_animation()  # a reset must also cancel a live sweep
         self.pane.reset()
         self._array = list(arr)
         self._initial_array = list(arr)
@@ -2078,13 +2122,32 @@ class AlgorithmVisualizerBase(QWidget):
         self.canvas.update()
         self._record_benchmark_snapshot()
 
-        # Use a new, temporary timer for the finish sweep.
+        # Use a new, tracked timer for the finish sweep so reset/switch can
+        # kill it (Wave-3 review finding #4: an untracked timer survived
+        # set_algorithm and replayed "Array sorted!" onto the fresh state).
+        self._stop_finish_animation()
         finish_timer = QTimer(self)  # Parented to self for auto-cleanup
         finish_timer.timeout.connect(lambda: self._finish_tick(finish_timer))
+        self._finish_timer = finish_timer
         finish_timer.start(int(1000 / 60))
         self._update_ui_state("finished")
 
+    def _stop_finish_animation(self) -> None:
+        timer = getattr(self, "_finish_timer", None)
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+            self._finish_timer = None
+
     def _finish_tick(self, timer: QTimer) -> None:
+        if self._confirm_progress < 0:
+            # Sentinel: the sweep was cancelled (reset/switch) — a stale tick
+            # must not resurrect highlights via negative indexing.
+            timer.stop()
+            timer.deleteLater()
+            if getattr(self, "_finish_timer", None) is timer:
+                self._finish_timer = None
+            return
         if self._confirm_progress < len(self._array):
             idx = self._confirm_progress
             self._confirm_indices = tuple(list(self._confirm_indices) + [idx])
@@ -2093,6 +2156,8 @@ class AlgorithmVisualizerBase(QWidget):
         else:
             timer.stop()
             timer.deleteLater()  # Clean up the timer
+            if getattr(self, "_finish_timer", None) is timer:
+                self._finish_timer = None
             self._set_narration("Array sorted!")
             self._confirm_progress = -1
 

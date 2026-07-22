@@ -134,3 +134,75 @@ def test_chips_update_after_stepping(qapp, clean_settings) -> None:
         assert _last_value(viz.chip_steps).startswith(str(viz.player_step_index()))
     finally:
         window.close()
+
+
+# ---- Wave-3 review-round pins (codex findings #1-#4) ----
+
+
+def test_switch_keeps_toolbar_step_enabled(qapp, clean_settings) -> None:
+    """Finding #1: after a sidebar switch the toolbar step button must agree
+    with the keyboard shortcut (which lazy-primes) — not grey out."""
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        viz.prime_external_run([4, 1, 3, 2])
+        viz.pane.reset()
+        window.select_algorithm("Insertion Sort")
+
+        assert viz.act_step_fwd.isEnabled(), "toolbar step-forward greyed out after switch"
+        assert viz.btn_step_fwd.isEnabled()
+        viz.act_step_fwd.trigger()  # must actually step via lazy prime
+        assert viz.player_step_index() == 1
+    finally:
+        window.close()
+
+
+def test_switch_clears_benchmark_snapshot(qapp, clean_settings) -> None:
+    """Finding #2: a snapshot describes the PREVIOUS algorithm's run; keeping
+    it across a switch would export old metrics under the new algo's name."""
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        viz._benchmark_last_snapshot = {"algo": viz.title, "sentinel": True}
+        window.select_algorithm("Shell Sort")
+        assert viz._benchmark_last_snapshot is None
+    finally:
+        window.close()
+
+
+def test_switch_kills_finish_sweep(qapp, clean_settings) -> None:
+    """Finding #4: a live finish-sweep timer must not survive a switch and
+    stamp 'Array sorted!' / confirm highlights onto the fresh algorithm."""
+    from PyQt6.QtTest import QTest
+
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        viz.prime_external_run([3, 1, 2])
+        viz.pane.reset()
+        viz._start_finish_animation()  # sweep timer now live
+        QTest.qWait(60)
+
+        window.select_algorithm("Merge Sort")
+        QTest.qWait(300)  # a zombie timer would fire many ticks in here
+
+        assert viz._finish_timer is None
+        assert viz._confirm_indices == tuple()
+        assert viz.lbl_narration.text() != "Array sorted!"
+    finally:
+        window.close()
+
+
+def test_time_chip_matches_logical_clock(qapp, clean_settings) -> None:
+    """Finding #3: the Time chip must show the CURRENT logical clock, not the
+    value from one step earlier."""
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        viz.prime_external_run([5, 2, 9, 1, 6, 3])
+        viz.pane.reset()
+        for _ in range(7):
+            viz.pane.step_forward()
+        assert _last_value(viz.chip_time) == f"{viz.pane.logical_seconds():.2f}s"
+    finally:
+        window.close()
