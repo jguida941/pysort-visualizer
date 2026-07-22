@@ -71,11 +71,23 @@ engines), adapted to this repo's scale. Four rules:
 
 ## Resume plan (in order)
 
-### Wave 3 — NEXT. docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector). One builder.
-Line refs in the design were refreshed against `5353de3`. Preserve the Wave-2 contracts through
-the rebuild: SuiteWindow keyword-only on_home + Home-first menu action; apply_theme drives
-apply_app_theme(theme_for_settings(...)) then propagates the legacy key. After build: gate +
-screenshots + ONE end-of-wave codex review → fold → commit (protocol above).
+### Wave 3 — IN FLIGHT (Opus builder dispatched; conductor integrates on report).
+docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector); line refs verified at 5353de3.
+Preserve the Wave-2 contracts through the rebuild: SuiteWindow keyword-only on_home +
+Home-first menu action; apply_theme drives apply_app_theme(theme_for_settings(...)) then
+propagates the legacy key.
+**Integration checklist (conductor, in order):**
+1. Diff-review the builder's report + tree against DESIGN-wave3 §1-§7 (builders are
+   unverified until verified; check ownership boundary was respected).
+2. Invariant bank on the final tree: the two legend strict-xfails MUST flip to
+   XPASS-error → delete the markers (that IS the queued legend-finding verification).
+   Add the Wave-3 structural pin (exactly ONE AlgorithmVisualizerBase under SuiteWindow)
+   and extend the settings-discipline test with "single/selected_algo" +
+   "single/hud_visible".
+3. scripts/gate.py PASS (test_visualizer_replay flake → isolate 3x before believing).
+4. Screenshot matrix both themes, exit 0; conductor eyeballs all six.
+5. Commit; then ONE codex round (hash-bound range in the prompt, xhigh fallback
+   command in the template below). Two-reject bar: findings → bank REDs, no round 3.
 ### Wave 4 — docs/redesign/DESIGN-wave4.md (compare restyle + hex sweep + close-out checklist).
 Note: bar_outline is already tokenized (5353de3) — verify, don't redo.
 ### Phase 2 — docs/redesign/DESIGN-phase2-motion.md (two slices: motion, sound). Its

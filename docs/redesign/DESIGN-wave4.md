@@ -28,6 +28,12 @@ Files: src/app/ui_compare/window.py (+ small controller.py touches if needed).
 - Already swept in the Wave-2 review folds (do not re-do, just verify): the canvas outline pen
   (base.py, was hardcoded #0d0f14) now draws cfg.bar_outline, wired through VizConfig +
   THEME_PRESETS per theme (commit 5353de3).
+- DESIGN AMENDMENT (conductor, Wave-3 build constraint): Wave 3's new chrome (#statChips
+  chips, #canvasCard, #narrationCard, sidebar complexity pills) styles itself via
+  widget-level token-derived QSS re-applied in apply_theme, because the Wave-3 builder
+  does not own professional_theme.py. S1.5 MIGRATES those rules into the global sheet
+  (single-owner architecture) and deletes the widget-level application — the invariant
+  bank's stale-theme sweep + single-owner test verify the migration.
 
 ## Wave close-out (conductor checklist, after S1.5+S1.6 reviewed)
 
