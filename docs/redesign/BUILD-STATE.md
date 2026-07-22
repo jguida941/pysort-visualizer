@@ -130,8 +130,17 @@ propagates the legacy key.
 4. Screenshot matrix both themes, exit 0; conductor eyeballs all six.
 5. Commit; then ONE codex round (hash-bound range in the prompt, xhigh fallback
    command in the template below). Two-reject bar: findings → bank REDs, no round 3.
-### Wave 4 — docs/redesign/DESIGN-wave4.md (compare restyle + hex sweep + close-out checklist).
-Note: bar_outline is already tokenized (5353de3) — verify, don't redo.
+### Wave 4 — BUILT + INTEGRATED (conductor-verified). §S1.5+§S1.6+§S1.7 all landed:
+Primer sidebar (pills extinct BY PIXEL TEST), one-primary hierarchy, toolbar
+overflow/FPS/Export fixes, canvas floors, compare title/dialog restyle, hex sweep
+COMPLETE (design_system.py is the sole color-literal owner — grep empty), Wave-3
+widget QSS migrated into the global sheet (_apply_custom_styles deleted; sole
+per-widget survivor = the compare focus border, test-pinned). New
+tests/test_sidebar_spec.py (11) pins the user-authored spec incl. pixel sweeps.
+Baseline regenerated (private_guard re-index, same 2 offenders proven).
+LIVE-CHECK still owed: #fpsHolder transparency + styled extension chevron on a
+REAL display (offscreen cannot reproduce those artifacts). End-of-wave codex
+review pending at commit time — fold before Phase 2.
 ### Phase 2 — docs/redesign/DESIGN-phase2-motion.md (two slices: motion, sound). Its
 "1px outline pen bar_outline (keep)" assumption is now true.
 ### Phases 3-6 — docs/redesign/PHASE3-6-SEEDS.md (pinned decisions; items marked FABLE-REVIEW

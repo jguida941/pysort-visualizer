@@ -18,20 +18,26 @@ from PyQt6.QtGui import (
     QPixmap,
 )
 
+from .design_system import MIDNIGHT
+
 _ICON_SIZE = 256
 _BAR_COUNT = 5
 _GAP = 12
 _MARGIN = 40
-_GRADIENT_TOP = "#2d7dd8"
-_GRADIENT_BOTTOM = "#6bb1ff"
+# The brand mark is fixed to the midnight accent ramp regardless of the active
+# theme; sourced from the token owner so design_system.py stays the sole color
+# literal owner (S1.6). Values are identical to the retired literals.
+_GRADIENT_TOP = MIDNIGHT.accent_active
+_GRADIENT_BOTTOM = MIDNIGHT.accent_hover
 
 
 def build_app_icon() -> QIcon:
     """Return the application icon: five rounded-top ascending bars.
 
     A 256px transparent pixmap holding five bars of increasing height filled
-    with a vertical accent gradient (``#2d7dd8`` -> ``#6bb1ff``), separated by
-    12px gaps, each with a rounded top sitting on a shared baseline.
+    with a vertical accent gradient (midnight ``accent_active`` ->
+    ``accent_hover``), separated by 12px gaps, each with a rounded top sitting
+    on a shared baseline.
     """
     pixmap = QPixmap(_ICON_SIZE, _ICON_SIZE)
     pixmap.fill(Qt.GlobalColor.transparent)

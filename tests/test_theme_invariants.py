@@ -142,6 +142,7 @@ DESIGN_MIDNIGHT = {
     "bar_outline": "#0d0f14", "op_compare": "#fbbf24", "op_swap": "#f87171",
     "op_pivot": "#4ade80", "op_merge": "#a78bfa", "op_key": "#06b6d4",
     "op_shift": "#fb923c", "op_confirm": "#34d399", "hud_text": "#e6edf3",
+    "list_hover": "#182230", "list_selected": "#1c2939",
 }
 DESIGN_PAPER = {
     "bg": "#f6f8fa", "surface": "#ffffff", "surface_raised": "#eef1f5",
@@ -153,6 +154,7 @@ DESIGN_PAPER = {
     "bar_outline": "#d0d7de", "op_compare": "#bf8700", "op_swap": "#cf222e",
     "op_pivot": "#1a7f37", "op_merge": "#8250df", "op_key": "#0598bc",
     "op_shift": "#bc4c00", "op_confirm": "#1a7f37", "hud_text": "#1f2328",
+    "list_hover": "#eef1f5", "list_selected": "#ddeafb",
 }
 
 
@@ -344,12 +346,12 @@ class TestWave3Structure:
 
 
 # Files allowed to contain color hex literals, with a ceiling (ratchet: counts
-# may only shrink; Wave 4 S1.6 shrinks this map to design_system.py alone).
+# may only shrink). Wave 4 S1.6 shrank this map to design_system.py ALONE:
+#   * app_icon.py gradient -> MIDNIGHT.accent_active/accent_hover (identical values)
+#   * base.py legend_fg fallback -> theme.text_secondary token
+#   * flip_card.py already used the COLORS token dict (0 literals)
 HEX_ALLOWLIST: dict[str, int | None] = {
     "app/ui_shared/design_system.py": None,  # the single sanctioned owner
-    "app/ui_shared/app_icon.py": 4,  # design-specified gradient, 2 code + 2 docstring (W4 disposition)
-    "app/core/base.py": 1,  # legend_fg fallback (W4 disposition)
-    "app/ui_compare/flip_card.py": None,  # un-instantiated dead code (W4)
 }
 HEX_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 

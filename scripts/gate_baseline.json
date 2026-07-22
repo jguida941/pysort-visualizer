@@ -84,8 +84,8 @@
     },
     "tests/test_private_guard.py": {
       "failed": [
-        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path30]",
-        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path7]"
+        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path31]",
+        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path8]"
       ],
       "status": "FAIL"
     },
@@ -100,6 +100,10 @@
       "status": "FAIL"
     },
     "tests/test_sidebar.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_sidebar_spec.py": {
       "failed": [],
       "status": "PASS"
     },

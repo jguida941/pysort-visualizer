@@ -298,16 +298,25 @@ class VizConfig:
 
 class VisualizationCanvas(QWidget):
     def __init__(
-        self, get_state: Callable[[], dict[str, Any]], cfg: VizConfig, parent: QWidget | None = None
+        self,
+        get_state: Callable[[], dict[str, Any]],
+        cfg: VizConfig,
+        parent: QWidget | None = None,
+        *,
+        min_height: int = 220,
     ):
         super().__init__(parent)
         self._get_state = get_state
         self._cfg = cfg
         self._show_labels = False
+        # Canvas keeps the dominant splitter stretch and a hard floor so bars
+        # stay readable at small window sizes: 220 single / 160 per compare
+        # pane (S1.7c).
+        self._min_height = min_height
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(360, 220)
+        return QSize(360, self._min_height)
 
     def set_show_labels(self, show: bool) -> None:
         self._show_labels = show
@@ -670,6 +679,11 @@ class AlgorithmVisualizerBase(QWidget):
 
         # FPS control (reuses the existing slider + spinbox via a QWidgetAction)
         fps_holder = QWidget()
+        # objectName so the global sheet can paint it transparent — otherwise it
+        # draws the darker global QWidget bg over the toolbar surface on real
+        # displays (S1.7c; offscreen does not reproduce). Exposed for the spec.
+        fps_holder.setObjectName("fpsHolder")
+        self.fps_holder = fps_holder
         fps_row = QHBoxLayout(fps_holder)
         fps_row.setContentsMargins(4, 0, 4, 0)
         fps_row.setSpacing(6)
@@ -678,7 +692,7 @@ class AlgorithmVisualizerBase(QWidget):
         self.sld_fps = QSlider(Qt.Orientation.Horizontal)
         self.sld_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
         self.sld_fps.setValue(self.cfg.fps_default)
-        self.sld_fps.setMaximumWidth(160)
+        self.sld_fps.setMaximumWidth(120)
         self.sld_fps.setToolTip("Adjust animation speed")
         self.spn_fps = QSpinBox()
         self.spn_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
@@ -702,8 +716,13 @@ class AlgorithmVisualizerBase(QWidget):
         toolbar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         self.tbtn_export = QToolButton()
-        self.tbtn_export.setText("Export")
+        # The ▾ lives in the text; the global sheet zeroes the native
+        # menu-indicator that otherwise painted an oversized chevron over the
+        # button edge (S1.7c).
+        self.tbtn_export.setObjectName("exportButton")
+        self.tbtn_export.setText("Export ▾")
         self.tbtn_export.setToolTip("Export the current run")
+        self.tbtn_export.setMinimumWidth(84)
         self.tbtn_export.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         export_menu = QMenu(self.tbtn_export)
         for label, suffix in (("CSV", ".csv"), ("JSON", ".json"), ("PNG", ".png"), ("GIF", ".gif")):
@@ -727,6 +746,17 @@ class AlgorithmVisualizerBase(QWidget):
         self.toolbar.addWidget(toolbar_spacer)
         self.toolbar.addWidget(self.tbtn_export)
         self.toolbar.addAction(self.act_benchmark)
+
+        # Give the text actions a minimum width matching their label so the
+        # overflow extension takes over cleanly (whole button -> popup) instead
+        # of half-clipping/eliding the text (S1.7c).
+        for _act, _min_w in (
+            (self.act_show_values, 118),
+            (self.act_benchmark, 104),
+        ):
+            _btn = self.toolbar.widgetForAction(_act)
+            if _btn is not None:
+                _btn.setMinimumWidth(_min_w)
 
         self.act_to_start.triggered.connect(lambda: self._seek_from_shortcut(0))
         self.act_step_back.triggered.connect(self._on_step_back)
@@ -834,14 +864,23 @@ class AlgorithmVisualizerBase(QWidget):
 
         self.canvas_card = QFrame()
         self.canvas_card.setObjectName("canvasCard")
+        # compareMode is a static per-instance fact (show_controls is fixed at
+        # construction); the global sheet reads it to make the card inert in
+        # compare (avoids the triple-rectangle around a focused pane).
+        self.canvas_card.setProperty("compareMode", not self._show_controls)
         canvas_layout = QVBoxLayout(self.canvas_card)
         canvas_layout.setContentsMargins(12, 12, 12, 12)
         canvas_layout.setSpacing(8)
-        self.canvas = VisualizationCanvas(self._get_canvas_state, self.cfg)
+        self.canvas = VisualizationCanvas(
+            self._get_canvas_state,
+            self.cfg,
+            min_height=220 if self._show_controls else 160,
+        )
         self.canvas.set_show_labels(self._show_values)
         canvas_layout.addWidget(self.canvas, 1)
 
         self.legend_row = QWidget()
+        self.legend_row.setObjectName("legendRow")
         legend_layout = QHBoxLayout(self.legend_row)
         legend_layout.setContentsMargins(0, 0, 0, 0)
         legend_layout.setSpacing(12)
@@ -866,11 +905,13 @@ class AlgorithmVisualizerBase(QWidget):
             tab_bar.setUsesScrollButtons(True)
         self.right_panel = self.inspector
         self.metadata_view = QTextBrowser()
+        self.metadata_view.setObjectName("metadataView")
         self.metadata_view.setOpenExternalLinks(True)
         self.metadata_view.setReadOnly(True)
         self.metadata_view.setMinimumHeight(180)
         self.metadata_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.metadata_view.setStyleSheet(f"background:{self._theme_style['card_bg']};")
+        # (metadata_view background is set once, theme-tracked, in apply_theme —
+        # the sole justified per-widget sheet; the _build_ui duplicate was dead.)
         self.lst_steps = QListWidget()
         self.txt_log = QTextEdit()
         self.txt_log.setReadOnly(True)
@@ -918,7 +959,7 @@ class AlgorithmVisualizerBase(QWidget):
             mono_font.setPointSize(max(9, mono_font.pointSize() - 1))
         self.lst_steps.setFont(mono_font)
         self.txt_log.setFont(mono_font)
-        self.lst_steps.setStyleSheet("font-size: 11px;")
+        # (font-size 11px already comes from the global QListWidget rule.)
         self.lst_steps.itemActivated.connect(self._on_step_item_activated)
 
         focusables = [
@@ -1107,49 +1148,18 @@ class AlgorithmVisualizerBase(QWidget):
                 f'<span style="color:{theme.text_secondary};">{caption}</span>'
             )
 
-    def _apply_custom_styles(self) -> None:
-        """Per-widget QSS for Wave 3 objectNames the global sheet does not own
-        yet (#statChips + chips, #canvasCard, #narrationCard, legend chips).
+    def _refresh_themed_content(self) -> None:
+        """Re-render the token-colored rich text of the chips + legend swatches.
 
-        Built from get_theme() tokens and re-applied on every apply_theme() so
-        theme toggles repaint correctly. Reported to the conductor as the
-        mechanism; these rules can later migrate into the global sheet.
+        Wave 4 migrated the chrome QSS (#statChips, #canvasCard, #narrationCard,
+        legend/sidebar) into the single app sheet (professional_theme). What
+        REMAINS per-widget here is content, not style: the stat chips and legend
+        swatches embed the active theme's hex in their rich text, so they must be
+        re-rendered on every apply_theme() or the no-stale-theme rich-text sweep
+        would flag the previous theme's colors.
         """
         if getattr(self, "stat_chips", None) is None:
             return
-        theme = self._theme_tokens()
-        self.stat_chips.setStyleSheet(
-            "QFrame#statChips { background: transparent; border: none; }"
-            " QFrame#statChips QLabel {"
-            f" background: {theme.surface_raised};"
-            f" border: 1px solid {theme.border_subtle};"
-            " border-radius: 12px; padding: 4px 10px; }"
-        )
-        if self._show_controls:
-            self.canvas_card.setStyleSheet(
-                "QFrame#canvasCard {"
-                f" background: {theme.surface};"
-                f" border: 1px solid {theme.border_subtle};"
-                f" border-radius: {theme.radius_card}px; }}"
-            )
-        else:
-            # Compare mode: the pane container + focus border already frame the
-            # canvas — a third card border reads as a triple rectangle around
-            # the focused pane (user report). Card goes visually inert.
-            self.canvas_card.setStyleSheet(
-                "QFrame#canvasCard { background: transparent; border: none; }"
-            )
-        self.legend_row.setStyleSheet("background: transparent;")
-        self.narration_card.setStyleSheet(
-            "QFrame#narrationCard {"
-            f" background: {theme.surface_raised};"
-            f" border-left: 3px solid {theme.accent};"
-            f" border-radius: {theme.radius_control}px; }}"
-            f" QLabel#narrationIcon {{ color: {theme.accent}; font-weight: 600;"
-            " background: transparent; }"
-            f" QLabel#narrationLabel {{ color: {theme.text_secondary};"
-            " background: transparent; }"
-        )
         self._render_legend_chips()
         self._render_chips()
 
@@ -1198,7 +1208,7 @@ class AlgorithmVisualizerBase(QWidget):
                 + "</table>"
             )
 
-        accent = self._theme_style.get("legend_fg", "#a0a6b8")
+        accent = self._theme_style.get("legend_fg", self._theme_tokens().text_secondary)
         html = f"""
 <div style="font-size:12px; line-height:1.5; padding:4px;">
   <p style="font-weight:600; margin:0 0 4px 0; font-size:14px;">{escape(info.name)}</p>
@@ -1332,13 +1342,11 @@ class AlgorithmVisualizerBase(QWidget):
             palette = self.right_panel.palette()
             palette.setColor(self.right_panel.backgroundRole(), QColor(self.cfg.bg_color))
             self.right_panel.setPalette(palette)
-        if self.metadata_view is not None:
-            self.metadata_view.setStyleSheet(
-                f"background:{self._theme_style['card_bg']}; color:{self._theme_style['widget_fg']};"
-            )
+        # metadata_view background (surface card + text) is now owned by the
+        # global sheet (QTextBrowser#metadataView), Wave-4 single-owner migration.
         self._update_legend_text()
         self._apply_stylesheet()
-        self._apply_custom_styles()
+        self._refresh_themed_content()
         self.canvas.update()
         self._render_metadata()
 

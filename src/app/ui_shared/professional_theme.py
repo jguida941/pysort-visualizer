@@ -18,6 +18,8 @@ Any remaining compare role maps to the nearest Theme field.
 
 from __future__ import annotations
 
+from typing import cast
+
 from PyQt6.QtWidgets import QApplication
 
 from .design_system import DIMENSIONS, FONTS, SPACING, Theme
@@ -49,6 +51,10 @@ def generate_stylesheet(theme: Theme) -> str:
     fs_sm = FONTS["size"]["sm"]
     fs_md = FONTS["size"]["md"]
     fs_lg = FONTS["size"]["lg"]
+    # cast keeps this new extraction mypy-clean (FONTS is inferred as
+    # dict[str, object]); the sibling lines above carry the pre-existing
+    # object-index baseline signature and are intentionally left untouched.
+    fs_xl = cast("dict[str, int]", FONTS["size"])["xl"]
     fw_medium = FONTS["weight"]["medium"]
     fw_semibold = FONTS["weight"]["semibold"]
 
@@ -113,9 +119,12 @@ def generate_stylesheet(theme: Theme) -> str:
         border-color: {theme.accent};
     }}
 
+    /* Toggle-on state reads as "selected", never as a second primary button:
+       surface_raised fill + accent border + accent text (S1.7b one-primary). */
     QPushButton:checked {{
         background: {theme.surface_raised};
         border-color: {theme.accent};
+        color: {theme.accent};
     }}
 
     QPushButton:disabled {{
@@ -171,10 +180,56 @@ def generate_stylesheet(theme: Theme) -> str:
         border-color: {theme.accent};
     }}
 
+    /* Checked toggle (Show values / HUD / Play) = toggle-on state, NOT a solid
+       accent primary: surface_raised fill + accent border + accent text so the
+       single blue primary (Generate) is never rivalled (S1.7b). */
     QToolButton:checked {{
-        background: {theme.accent};
-        color: {theme.text_inverse};
+        background: {theme.surface_raised};
+        color: {theme.accent};
         border-color: {theme.accent};
+    }}
+
+    /* Export ▾ menu button: kill the oversized menu-indicator chevron that
+       painted over the button edge (the arrow is baked into the text). */
+    QToolButton#exportButton::menu-indicator {{
+        image: none;
+        width: 0px;
+    }}
+
+    /* Compare pane Details toggle reads as a flat text button (S1.5). */
+    QToolButton#details_toggle {{
+        background: transparent;
+        border: 1px solid transparent;
+    }}
+
+    QToolButton#details_toggle:hover {{
+        background: {theme.surface_raised};
+        border-color: {theme.border};
+    }}
+
+    QToolButton#details_toggle:checked {{
+        background: {theme.surface_raised};
+        color: {theme.accent};
+        border-color: {theme.accent};
+    }}
+
+    /* Toolbar overflow chevron: a styled, visibly accented control instead of
+       the blank dead-looking pill at narrow widths (S1.7c). */
+    QToolBar::extension {{
+        background: {theme.surface_raised};
+        border: 1px solid {theme.accent};
+        border-radius: {radius}px;
+        color: {theme.accent};
+    }}
+
+    QToolBar::extension:hover {{
+        background: {theme.surface};
+    }}
+
+    /* FPS cluster holder must not paint the darker global QWidget bg over the
+       toolbar surface (real-display artifact; verify LIVE — S1.7c). */
+    QWidget#fpsHolder, QWidget#fpsHolder QLabel {{
+        background: transparent;
     }}
 
     /* ===================================================================
@@ -460,6 +515,13 @@ def generate_stylesheet(theme: Theme) -> str:
         background: {theme.surface};
     }}
 
+    /* Algorithm metadata panel = a surface card, not the sunken input bg
+       (Wave-4 single-owner migration of base.apply_theme's per-widget sheet). */
+    QTextBrowser#metadataView {{
+        background: {theme.surface};
+        color: {theme.text};
+    }}
+
     /* ===================================================================
        SPLITTERS
        =================================================================== */
@@ -612,7 +674,7 @@ def generate_stylesheet(theme: Theme) -> str:
 
     QLabel#compare_pane_title {{
         font-weight: {fw_semibold};
-        font-size: {fs_md}px;
+        font-size: {fs_xl}px;
         color: {theme.text};
     }}
 
@@ -653,6 +715,77 @@ def generate_stylesheet(theme: Theme) -> str:
     QPushButton#transport_button:pressed {{
         background: {theme.surface};
         border-color: {theme.accent};
+    }}
+
+    /* ===================================================================
+       SINGLE-WINDOW SIDEBAR (Wave-3 chrome migrated from window.py — the
+       QStyledItemDelegate owns every row's fill/hover/selection/indicator,
+       so the widget rule stays chrome-only and native item selection is
+       suppressed here, S1.7a).
+       =================================================================== */
+    QTreeWidget#algoSidebar {{
+        background: {theme.surface};
+        color: {theme.text};
+        border: none;
+        border-right: 1px solid {theme.border};
+        outline: 0;
+        selection-background-color: transparent;
+        selection-color: {theme.text};
+    }}
+
+    /* ===================================================================
+       STAT CHIPS (Wave-3 chrome migrated from base._apply_custom_styles)
+       =================================================================== */
+    QFrame#statChips {{
+        background: transparent;
+        border: none;
+    }}
+
+    QFrame#statChips QLabel {{
+        background: {theme.surface_raised};
+        border: 1px solid {theme.border_subtle};
+        border-radius: 12px;
+        padding: 4px 10px;
+    }}
+
+    /* ===================================================================
+       CANVAS CARD — single mode = surface card; compare mode = inert
+       (compareMode dynamic property; a third border read as a triple
+       rectangle around the focused pane, Wave-3 user report).
+       =================================================================== */
+    QFrame#canvasCard {{
+        background: {theme.surface};
+        border: 1px solid {theme.border_subtle};
+        border-radius: {radius_card}px;
+    }}
+
+    QFrame#canvasCard[compareMode="true"] {{
+        background: transparent;
+        border: none;
+    }}
+
+    QWidget#legendRow {{
+        background: transparent;
+    }}
+
+    QLabel#legendChip {{
+        background: transparent;
+    }}
+
+    /* ===================================================================
+       NARRATION CALLOUT CARD (Wave-3 chrome migrated; #narrationLabel rule
+       already lives in the LABELS section above)
+       =================================================================== */
+    QFrame#narrationCard {{
+        background: {theme.surface_raised};
+        border-left: 3px solid {theme.accent};
+        border-radius: {radius}px;
+    }}
+
+    QLabel#narrationIcon {{
+        color: {theme.accent};
+        font-weight: {fw_semibold};
+        background: transparent;
     }}
     """
 

@@ -83,6 +83,8 @@ class Theme:
     op_shift: str
     op_confirm: str
     hud_text: str
+    list_hover: str
+    list_selected: str
     radius_control: int = 6
     radius_card: int = 10
 
@@ -117,6 +119,8 @@ MIDNIGHT = Theme(
     op_shift="#fb923c",
     op_confirm="#34d399",
     hud_text="#e6edf3",
+    list_hover="#182230",
+    list_selected="#1c2939",
 )
 
 PAPER = Theme(
@@ -149,6 +153,8 @@ PAPER = Theme(
     op_shift="#bc4c00",
     op_confirm="#1a7f37",
     hud_text="#1f2328",
+    list_hover="#eef1f5",
+    list_selected="#ddeafb",
 )
 
 THEMES: dict[str, Theme] = {

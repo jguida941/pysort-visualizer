@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PyQt6.QtCore import QModelIndex, QRect, QSettings, QSize, Qt
-from PyQt6.QtGui import QAction, QCloseEvent, QColor, QFont, QPainter
+from PyQt6.QtGui import QAction, QCloseEvent, QColor, QFont, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -43,27 +43,26 @@ def _category_for(info: AlgoInfo) -> str:
     return "Comparison"
 
 
-def _complexity_token(avg: str) -> str:
-    """Return the Theme token name for the complexity-pill tint.
+class SidebarDelegate(QStyledItemDelegate):
+    """Primer-style ActionList rows (Wave 4 §S1.7a).
 
-    DESIGN NOTE: the design's rule keys on the substring ``"n²"`` (unicode
-    superscript-two), but the live ``AlgoInfo.complexity["avg"]`` strings use
-    ASCII ``"O(n^2)"`` -- so a literal ``"n²"`` test matches nothing and every
-    quadratic algorithm would fall through to op_key. We test BOTH encodings so
-    the intended mapping holds: quadratic -> danger, linearithmic -> success,
-    linear/other -> op_key.
+    The whole row is the control; complexity is PASSIVE right-aligned monospace
+    text in ONE color (``text_secondary``) — the success/error pills are gone
+    (O(n²) is not an error, O(n log n) is not a success). Selected rows get a
+    quiet ``list_selected`` wash plus a 3px ``accent`` left indicator bar
+    (replacing the big blue block); hover gets a subtle ``list_hover`` wash.
+    Colors resolve at paint time via ``get_theme`` so a theme toggle repaints.
+
+    The spec (tests/test_sidebar_spec.py) pins the constants below.
     """
-    if "n²" in avg or "n^2" in avg:
-        return "danger"
-    if "n log n" in avg:
-        return "success"
-    return "op_key"
 
+    ROW_HEIGHT = 40
+    INDICATOR_PX = 3
+    MAX_RADIUS = 6
+    COMPLEXITY_TOKEN = "text_secondary"
 
-class ComplexityDelegate(QStyledItemDelegate):
-    """Renders each algorithm row as ``name`` (left) + a right-aligned rounded
-    complexity pill tinted by class. Colours resolve at paint time via
-    ``get_theme`` so theme toggles repaint correctly (Wave 3 §1)."""
+    _NAME_PAD = 12
+    _COMPLEXITY_PAD = 12
 
     def __init__(self, theme_name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -75,68 +74,116 @@ class ComplexityDelegate(QStyledItemDelegate):
     def _theme(self) -> Theme:
         return get_theme(self._theme_name)
 
+    @staticmethod
+    def format_complexity(avg: str) -> str:
+        """Strip the ``O(...)`` wrapper; map ASCII ``n^2`` -> unicode ``n²`` for
+        DISPLAY only (the AlgoInfo data stays ASCII)."""
+        text = avg.strip()
+        if text.startswith("O(") and text.endswith(")"):
+            text = text[2:-1]
+        return text.replace("n^2", "n²")
+
+    def complexity_font(self, base: QFont) -> QFont:
+        """The resolved monospace font for the complexity column (spec inv. 3)."""
+        font = QFont(base)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamily("monospace")
+        font.setBold(False)
+        return font
+
+    def complexity_color(self) -> QColor:
+        """The resolved ONE color for every complexity value (spec inv. 3)."""
+        return QColor(getattr(self._theme(), self.COMPLEXITY_TOKEN))
+
     def paint(
         self, painter: QPainter | None, option: QStyleOptionViewItem, index: QModelIndex
     ) -> None:
-        key = index.data(Qt.ItemDataRole.UserRole)
-        if painter is None or not isinstance(key, str) or key not in INFO:
-            # Category row (or unknown): default rendering.
+        if painter is None:
             super().paint(painter, option, index)
             return
-
         theme = self._theme()
-        avg = INFO[key].complexity.get("avg", "")
+        key = index.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(key, str) or key not in INFO:
+            self._paint_category(painter, option, index, theme)
+            return
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        if option.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(option.rect, QColor(theme.surface_raised))
-        elif option.state & QStyle.StateFlag.State_MouseOver:
-            painter.fillRect(option.rect, QColor(theme.surface))
-
         rect = option.rect
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
 
-        # Complexity pill (right-aligned rounded rect: radius 9, 11px, pad 3/8).
-        pill_font = QFont(option.font)
-        pill_font.setPixelSize(11)
-        painter.setFont(pill_font)
-        fm = painter.fontMetrics()
-        pad_x, pad_y = 8, 3
-        pill_w = fm.horizontalAdvance(avg) + pad_x * 2
-        pill_h = fm.height() + pad_y * 2
-        pill_x = rect.right() - pill_w - 8
-        pill_y = rect.top() + (rect.height() - pill_h) // 2
-        pill_rect = QRect(pill_x, pill_y, pill_w, pill_h)
+        # Full-row wash. Radius <= MAX_RADIUS (theme.radius_control).
+        radius = min(self.MAX_RADIUS, theme.radius_control)
+        if selected or hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.list_selected if selected else theme.list_hover))
+            painter.drawRoundedRect(rect.adjusted(2, 1, -2, -1), radius, radius)
 
-        tint = QColor(getattr(theme, _complexity_token(avg)))
-        fill = QColor(tint)
-        fill.setAlpha(46)  # ~18% fill
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(pill_rect, 9, 9)
-        painter.setPen(tint)
-        painter.drawText(pill_rect, int(Qt.AlignmentFlag.AlignCenter), avg)
+        # 3px accent left indicator on the selected row (fillRect -> exact pixels).
+        if selected:
+            bar = QRect(rect.left(), rect.top() + 4, self.INDICATOR_PX, rect.height() - 8)
+            painter.fillRect(bar, QColor(theme.accent))
 
-        # Algorithm name (left), elided so it never underlaps the pill.
+        # Complexity: quiet right-aligned monospace, ONE color = text_secondary.
+        disp = self.format_complexity(INFO[key].complexity.get("avg", ""))
+        painter.setFont(self.complexity_font(option.font))
+        painter.setPen(self.complexity_color())
+        comp_w = painter.fontMetrics().horizontalAdvance(disp)
+        comp_rect = QRect(
+            rect.right() - comp_w - self._COMPLEXITY_PAD, rect.top(), comp_w, rect.height()
+        )
+        painter.drawText(
+            comp_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight), disp
+        )
+
+        # Algorithm name (left), theme.text, elided so it never underlaps the
+        # complexity text.
         name = index.data(Qt.ItemDataRole.DisplayRole) or ""
         painter.setFont(QFont(option.font))
         painter.setPen(QColor(theme.text))
-        name_rect = QRect(rect.left() + 4, rect.top(), pill_x - rect.left() - 8, rect.height())
+        name_left = rect.left() + self._NAME_PAD
+        name_right = comp_rect.left() - self._COMPLEXITY_PAD
+        name_rect = QRect(name_left, rect.top(), max(0, name_right - name_left), rect.height())
         elided = painter.fontMetrics().elidedText(
             str(name), Qt.TextElideMode.ElideRight, name_rect.width()
         )
         painter.drawText(
-            name_rect,
+            name_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), elided
+        )
+        painter.restore()
+
+    def _paint_category(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex,
+        theme: Theme,
+    ) -> None:
+        # Group heading: small, letter-spaced, text_secondary, no pill; the
+        # native expand arrow stays (drawn in the branch region).
+        painter.save()
+        painter.fillRect(option.rect, QColor(theme.surface))
+        font = QFont(option.font)
+        font.setBold(False)
+        font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
+        size = font.pointSize()
+        if size > 0:
+            font.setPointSize(max(8, size - 1))
+        painter.setFont(font)
+        painter.setPen(QColor(theme.text_secondary))
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        painter.drawText(
+            option.rect.adjusted(self._NAME_PAD, 0, -self._NAME_PAD, 0),
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-            elided,
+            str(text).upper(),
         )
         painter.restore()
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         size = super().sizeHint(option, index)
         if isinstance(index.data(Qt.ItemDataRole.UserRole), str):
-            size.setHeight(max(size.height(), 28))
+            size.setHeight(self.ROW_HEIGHT)
         return size
 
 
@@ -170,7 +217,7 @@ class SuiteWindow(QMainWindow):
         self._sidebar.setHeaderHidden(True)
         self._sidebar.setIndentation(12)
         self._sidebar.setColumnCount(1)
-        self._sidebar_delegate = ComplexityDelegate(
+        self._sidebar_delegate = SidebarDelegate(
             theme_for_settings(self.current_theme).name, self._sidebar
         )
         self._sidebar.setItemDelegate(self._sidebar_delegate)
@@ -281,14 +328,16 @@ class SuiteWindow(QMainWindow):
             self.theme_action.setChecked(self.current_theme == "high-contrast")
             self.theme_action.blockSignals(False)
 
-        # Sidebar per-widget QSS + delegate repaint against the new theme.
+        # Sidebar chrome now lives in the global app sheet
+        # (QTreeWidget#algoSidebar, migrated in Wave 4). Here we only retint the
+        # delegate and neutralise the native selection highlight to the quiet
+        # list_selected wash, so the delegate owns every row state and the "big
+        # blue block" cannot appear (§S1.7a). Colors resolve at paint time.
         tokens = theme_for_settings(self.current_theme)
-        self._sidebar.setStyleSheet(
-            f"QTreeWidget#algoSidebar {{ background: {tokens.surface};"
-            f" color: {tokens.text}; border: none;"
-            f" border-right: 1px solid {tokens.border}; outline: none; }}"
-            " QTreeWidget#algoSidebar::item { padding: 3px 4px; }"
-        )
+        palette = self._sidebar.palette()
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(tokens.list_selected))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(tokens.text))
+        self._sidebar.setPalette(palette)
         self._sidebar_delegate.set_theme_name(tokens.name)
         viewport = self._sidebar.viewport()
         if viewport is not None:
