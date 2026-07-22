@@ -254,6 +254,13 @@ def _icon_skip_fwd(color: str) -> QIcon:
 
 def _install_crash_hook() -> None:
     def _hook(exc_type: type[BaseException], exc: BaseException, tb: Any) -> None:
+        # Ctrl+C / interpreter exit are USER actions, not crashes: hand them to
+        # Python's default handler — no crash log, and critically no modal
+        # dialog (a QMessageBox during an interrupted paintEvent froze the app
+        # and triggered Qt's recursive-repaint warning; user report).
+        if issubclass(exc_type, (KeyboardInterrupt, SystemExit)):
+            sys.__excepthook__(exc_type, exc, tb)
+            return
         logging.getLogger("sorting_viz").exception(
             "Uncaught exception", exc_info=(exc_type, exc, tb)
         )

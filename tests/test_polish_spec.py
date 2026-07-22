@@ -274,6 +274,41 @@ class TestS18cCheckedToggles:
             compare.close()
 
 
+# ------------------------------------------------- crash-hook hygiene pin ----
+
+
+class TestCrashHookHygiene:
+    def test_keyboard_interrupt_is_not_treated_as_a_crash(
+        self, qapp: QApplication, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Ctrl+C is a user action: the excepthook must hand KeyboardInterrupt
+        to Python's default handler — no 'Uncaught exception' log, no modal
+        error dialog (user report: ^C produced a logged traceback + Qt
+        recursive-repaint warning)."""
+        import logging
+        import sys
+
+        from app.core import base as base_mod
+
+        base_mod._install_crash_hook()
+        try:
+            fake = KeyboardInterrupt()
+            with caplog.at_level(logging.ERROR, logger="sorting_viz"):
+                # Default excepthook prints to stderr; swallow that.
+                real_stderr = sys.stderr
+                try:
+                    from io import StringIO
+
+                    sys.stderr = StringIO()
+                    sys.excepthook(KeyboardInterrupt, fake, None)
+                finally:
+                    sys.stderr = real_stderr
+            crash_logs = [r for r in caplog.records if "Uncaught exception" in r.getMessage()]
+            assert crash_logs == [], "KeyboardInterrupt logged as a crash"
+        finally:
+            sys.excepthook = sys.__excepthook__
+
+
 # ---------------------------------------------- S1.8c-3 heading ruling pin ---
 
 
