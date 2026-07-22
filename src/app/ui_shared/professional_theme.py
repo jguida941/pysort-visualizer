@@ -334,6 +334,13 @@ def generate_stylesheet(theme: Theme) -> str:
     /* ===================================================================
        SLIDERS
        =================================================================== */
+    QSlider {{
+        /* Sliders draw via groove/handle sub-controls; an opaque widget bg
+           painted a dark box behind the compare FPS slider (user report —
+           same cascade disease as the toolbar boxes). */
+        background: transparent;
+    }}
+
     QSlider::groove:horizontal {{
         background: {theme.border};
         height: 4px;

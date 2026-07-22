@@ -274,6 +274,43 @@ class TestS18cCheckedToggles:
             compare.close()
 
 
+# ---------------------------------------------- slider transparency pin ------
+
+
+class TestSliderTransparency:
+    def test_compare_fps_slider_has_no_background_box(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """User report (live): a dark box behind the compare FPS slider. Same
+        disease as the toolbar boxes — the global QWidget bg rule paints
+        QSlider opaque; single mode was cured by the toolbar rule, compare's
+        transport card was not. Witnessed RED at 78% bg pixels. Sliders must
+        be transparent (visuals live in groove/handle sub-controls; the
+        handle's ring legitimately uses a little bg — hence the 10% budget)."""
+        from PyQt6.QtGui import QColor
+
+        from app.ui_compare.window import CompareWindow
+
+        window = CompareWindow()
+        try:
+            window.apply_theme("dark")
+            slider = window._view.fps_slider
+            img = slider.grab().toImage()
+            bg = QColor(MIDNIGHT.bg)
+            total = img.width() * img.height()
+            bg_px = sum(
+                1
+                for x in range(img.width())
+                for y in range(img.height())
+                if img.pixelColor(x, y) == bg
+            )
+            assert bg_px / total < 0.10, (
+                f"opaque bg box behind compare fps slider: {100 * bg_px / total:.0f}%"
+            )
+        finally:
+            window.close()
+
+
 # ------------------------------------------------- crash-hook hygiene pin ----
 
 

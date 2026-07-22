@@ -153,6 +153,25 @@ feel, extension chevron at extreme-narrow.
 **NEXT: Phase 2 (DESIGN-phase2-motion.md) via the same process — conductor runs
 the official-Qt-docs audit of that design's mechanisms (QTimer/paint loop,
 QSoundEffect for S2.B) and authors the RED bank BEFORE any builder dispatch.**
+
+## Session close-out 2026-07-22 ~00:50 (resume here)
+- Landed tonight after Wave-4 close: 2812801 (Ctrl+C excepthook passthrough — ^C is
+  not a crash, no log/modal; pin hung-then-green) and the QSlider transparency fix
+  (compare FPS slider painted an opaque bg box — same cascade disease as the toolbar
+  boxes, pixel-witnessed at 78%, pinned <10% budget, cured by a global
+  QSlider{background:transparent} rule).
+- IN FLIGHT at close: the Phase-2 official-docs audit agent (QTimer accuracy,
+  update() coalescing, QPainter/gradients, QEasingCurve OutBack, QSoundEffect
+  incl. the panning question, QElapsedTimer, hand-rolled-easing vs Animation
+  Framework). Its report -> conductor folds caveats into DESIGN-phase2-motion,
+  surfaces the taste numbers to the user, authors the Phase-2 RED bank, THEN
+  dispatches the mechanical builder. Do not build Phase 2 without that chain.
+- USER LIVE-CHECKS still open: transport glyph contrast both themes; card-entrance
+  stagger feel; compare slider box confirmed-dead on a real display; extension
+  chevron at extreme-narrow. Taste numbers open to veto: credit 600/400/8,
+  marquee 90/2000, card 450/150/120/10, op_shift orange.
+- Everything committed AND pushed to origin/redesign-phase01. Merge to main only
+  on the user's say-so.
 ### Phase 2 — docs/redesign/DESIGN-phase2-motion.md (two slices: motion, sound). Its
 "1px outline pen bar_outline (keep)" assumption is now true.
 ### Phases 3-6 — docs/redesign/PHASE3-6-SEEDS.md (pinned decisions; items marked FABLE-REVIEW
