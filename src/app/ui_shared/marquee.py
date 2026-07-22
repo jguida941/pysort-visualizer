@@ -24,12 +24,12 @@ from app.ui_shared.design_system import Theme
 load_all_algorithms()
 
 _BAR_COUNT = 40
-_TICK_MS = 50
-_HOLD_MS = 1500
+_TICK_MS = 90
+_HOLD_MS = 2000
 _MARQUEE_HEIGHT = 120
 _SEED = 7
-_ACTIVE_ALPHA = 0.85
-_IDLE_ALPHA = 0.40
+_ACTIVE_ALPHA = 1.0
+_IDLE_ALPHA = 0.35
 _ALGORITHM = "Insertion Sort"
 
 

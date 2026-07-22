@@ -4,12 +4,37 @@ import sys
 from collections.abc import Callable
 from typing import cast
 
-from PyQt6.QtCore import QEvent, QSettings, Qt
-from PyQt6.QtGui import QColor, QEnterEvent, QFont, QKeyEvent, QMouseEvent
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QParallelAnimationGroup,
+    QPoint,
+    QPointF,
+    QPropertyAnimation,
+    QRect,
+    QRectF,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+)
+from PyQt6.QtGui import (
+    QColor,
+    QEnterEvent,
+    QFont,
+    QIcon,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShowEvent,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -30,6 +55,83 @@ load_all_algorithms()
 
 _VALID_THEME_LITERALS = {"dark", "high-contrast"}
 
+# Chrome glyphs are QPainter-drawn token pixmaps (the app_icon.py technique),
+# never emoji/font glyphs (§S1.8b-3): a crisp 2x pixmap, setDevicePixelRatio(2),
+# drawn in logical 22px coordinates, tinted text_secondary.
+_GLYPH_LOGICAL = 22
+_GLYPH_SCALE = 2
+
+
+def _make_token_pixmap(draw: Callable[[QPainter], None]) -> QPixmap:
+    # A DPR-2 pixmap's painter already maps device-independent (logical)
+    # coordinates onto the 2x device buffer, so `draw` works in logical 22px
+    # space directly — adding an explicit scale would double-map it off-canvas.
+    pixmap = QPixmap(_GLYPH_LOGICAL * _GLYPH_SCALE, _GLYPH_LOGICAL * _GLYPH_SCALE)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    pixmap.setDevicePixelRatio(_GLYPH_SCALE)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    draw(painter)
+    painter.end()
+    return pixmap
+
+
+def _bars_glyph(color: str) -> QPixmap:
+    """Single Explorer mark: three vertical bars (widths 4px, heights 10/16/22,
+    gaps 3) on a shared baseline (§S1.8b-3)."""
+
+    def draw(painter: QPainter) -> None:
+        for x, height in ((2, 10), (9, 16), (16, 22)):
+            painter.fillRect(QRect(x, _GLYPH_LOGICAL - height, 4, height), QColor(color))
+
+    return _make_token_pixmap(draw)
+
+
+def _arrows_glyph(color: str) -> QPixmap:
+    """Compare Lab mark: two horizontal arrows (top -> right, bottom -> left),
+    3px shafts (§S1.8b-3)."""
+
+    def draw(painter: QPainter) -> None:
+        pen = QPen(QColor(color))
+        pen.setWidthF(3.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        # top arrow, pointing right
+        painter.drawLine(QPointF(3, 8), QPointF(18, 8))
+        painter.drawLine(QPointF(18, 8), QPointF(14, 5))
+        painter.drawLine(QPointF(18, 8), QPointF(14, 11))
+        # bottom arrow, pointing left
+        painter.drawLine(QPointF(19, 15), QPointF(4, 15))
+        painter.drawLine(QPointF(4, 15), QPointF(8, 12))
+        painter.drawLine(QPointF(4, 15), QPointF(8, 18))
+
+    return _make_token_pixmap(draw)
+
+
+def _theme_glyph(color: str) -> QPixmap:
+    """Theme toggle mark: a 20px circle, left half filled, 1.5px outline
+    (§S1.8b-3)."""
+
+    def draw(painter: QPainter) -> None:
+        rect = QRectF(1.0, 1.0, 20.0, 20.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawPie(rect, 90 * 16, 180 * 16)  # left semicircle
+        pen = QPen(QColor(color))
+        pen.setWidthF(1.5)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(rect)
+
+    return _make_token_pixmap(draw)
+
+
+_CARD_GLYPHS: dict[str, Callable[[str], QPixmap]] = {
+    "bars": _bars_glyph,
+    "arrows": _arrows_glyph,
+}
+
 
 class ModeCard(QFrame):
     """A launcher card advertising one of the two workspace modes.
@@ -41,7 +143,7 @@ class ModeCard(QFrame):
 
     def __init__(
         self,
-        glyph: str,
+        glyph_kind: str,
         title: str,
         description: str,
         on_open: Callable[[], None],
@@ -50,6 +152,7 @@ class ModeCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self._on_open = on_open
+        self._glyph_kind = glyph_kind
         self.setObjectName("modeCard")
         self.setProperty("hover", "false")
         self.setFixedSize(300, 190)
@@ -60,12 +163,12 @@ class ModeCard(QFrame):
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(10)
 
-        glyph_label = QLabel(glyph)
-        glyph_font = QFont()
-        glyph_font.setPixelSize(28)
-        glyph_label.setFont(glyph_font)
-        glyph_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        layout.addWidget(glyph_label)
+        # Painted token pixmap, not a font glyph (§S1.8b-3); recolored in
+        # apply_palette so the theme toggle re-tints it.
+        self._glyph_label = QLabel()
+        self._glyph_label.setFixedHeight(_GLYPH_LOGICAL)
+        self._glyph_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self._glyph_label)
 
         title_label = QLabel(title)
         title_font = QFont()
@@ -93,9 +196,11 @@ class ModeCard(QFrame):
         self.apply_palette(theme)
 
     def apply_palette(self, theme: Theme) -> None:
-        """Recolor the theme-dependent labels (frame colors come from the sheet)."""
+        """Recolor the theme-dependent labels + repaint the glyph pixmap in the
+        active ``text_secondary`` (frame colors come from the sheet)."""
         self._description.setStyleSheet(f"color: {theme.text_secondary};")
         self._open_label.setStyleSheet(f"color: {theme.text_muted};")
+        self._glyph_label.setPixmap(_CARD_GLYPHS[self._glyph_kind](theme.text_secondary))
 
     def _set_hover(self, hovering: bool) -> None:
         self.setProperty("hover", "true" if hovering else "false")
@@ -152,6 +257,12 @@ class ModeCard(QFrame):
 class LauncherWindow(QMainWindow):
     """Landing window offering the Single Explorer and Compare Lab modes."""
 
+    # Developer-credit spec pins (§S1.9b).
+    CREDIT_TEXT = "Developed by Justin Guida"
+    CREDIT_ANIM_MS = 600
+    CREDIT_DELAY_MS = 400
+    CREDIT_RISE_PX = 8
+
     def __init__(self) -> None:
         super().__init__()
         self._settings = QSettings(ORG_NAME, APP_NAME)
@@ -181,6 +292,35 @@ class LauncherWindow(QMainWindow):
         self._marquee = SortingMarquee(self._theme)
         col.addWidget(self._marquee)
 
+        # Developer credit, centered directly under the marquee. Rich text so
+        # the name segment carries theme.op_shift live (re-resolved on toggle in
+        # _apply_local_palette). Entrance animation built (parented) now, started
+        # 400ms after the first show (§S1.9b).
+        self._credit_label = QLabel()
+        self._credit_label.setObjectName("credit")
+        self._credit_label.setTextFormat(Qt.TextFormat.RichText)
+        self._credit_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        # Doc caveat: QGraphicsOpacityEffect defaults to 0.7 — seed 0.0 so the
+        # credit stays hidden through the 400ms pre-start delay (no 70% flash).
+        self._credit_effect = QGraphicsOpacityEffect(self._credit_label)
+        self._credit_effect.setOpacity(0.0)
+        self._credit_label.setGraphicsEffect(self._credit_effect)
+        # Object ownership (animation-overview): the group MUST be parent-owned
+        # or PyQt garbage-collects it and the entrance never plays.
+        self._credit_anim = QParallelAnimationGroup(self._credit_label)
+        fade = QPropertyAnimation(self._credit_effect, b"opacity", self._credit_anim)
+        fade.setDuration(self.CREDIT_ANIM_MS)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._credit_rise = QPropertyAnimation(self._credit_label, b"pos", self._credit_anim)
+        self._credit_rise.setDuration(self.CREDIT_ANIM_MS)
+        self._credit_rise.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._credit_anim.addAnimation(fade)
+        self._credit_anim.addAnimation(self._credit_rise)
+        self._credit_started = False
+        col.addWidget(self._credit_label)
+
         title = QLabel("Sorting Algorithm Visualizer")
         title.setObjectName("heading")
         col.addWidget(title)
@@ -193,14 +333,14 @@ class LauncherWindow(QMainWindow):
         col.addWidget(self._subtitle)
 
         self._single_card = ModeCard(
-            "▦",
+            "bars",
             "Single Explorer",
             "Step through 13 algorithms with narration, scrubbing, and exports.",
             self._launch_single,
             self._theme,
         )
         self._compare_card = ModeCard(
-            "⇄",
+            "arrows",
             "Compare Lab",
             "Race two algorithms side by side on identical data.",
             self._launch_compare,
@@ -246,8 +386,11 @@ class LauncherWindow(QMainWindow):
 
         footer.addStretch(1)
 
+        # Icon-only painted theme toggle (§S1.8b-3 / §S1.9c); the pixmap is set
+        # in _apply_local_palette so it re-tints with the theme.
         self._theme_toggle = QToolButton()
-        self._theme_toggle.setText("◐")
+        self._theme_toggle.setIconSize(QSize(_GLYPH_LOGICAL, _GLYPH_LOGICAL))
+        self._theme_toggle.setAutoRaise(True)
         self._theme_toggle.setToolTip("Toggle theme")
         self._theme_toggle.clicked.connect(self._toggle_theme)
         footer.addWidget(self._theme_toggle)
@@ -256,9 +399,9 @@ class LauncherWindow(QMainWindow):
 
         app = QApplication.instance()
         version = app.applicationVersion() if app is not None else ""
-        version_label = QLabel(f"v{version}" if version else "")
-        version_label.setObjectName("caption")
-        footer.addWidget(version_label)
+        self._version_label = QLabel(f"v{version}" if version else "")
+        self._version_label.setObjectName("caption")
+        footer.addWidget(self._version_label)
 
         return footer
 
@@ -266,6 +409,34 @@ class LauncherWindow(QMainWindow):
         self._subtitle.setStyleSheet(f"color: {theme.text_secondary};")
         self._single_card.apply_palette(theme)
         self._compare_card.apply_palette(theme)
+        # Credit colors re-resolve via the label text ONLY — never re-install or
+        # swap the opacity effect on theme change (doc caveat 4, §S1.9b).
+        self._render_credit(theme)
+        self._theme_toggle.setIcon(QIcon(_theme_glyph(theme.text_secondary)))
+
+    def _render_credit(self, theme: Theme) -> None:
+        """Rich-text credit: 'Developed by ' in text_secondary + the name in
+        theme.op_shift (semibold). No hex literal — tokens only (§S1.9b)."""
+        prefix, name = "Developed by ", "Justin Guida"
+        self._credit_label.setText(
+            f'<span style="color: {theme.text_secondary};">{prefix}</span>'
+            f'<span style="color: {theme.op_shift}; font-weight: 600;">{name}</span>'
+        )
+
+    def showEvent(self, event: QShowEvent | None) -> None:
+        super().showEvent(event)
+        # Start the credit entrance ONCE, 400ms after the first show (guard).
+        if not self._credit_started:
+            self._credit_started = True
+            QTimer.singleShot(self.CREDIT_DELAY_MS, self._start_credit_animation)
+
+    def _start_credit_animation(self) -> None:
+        # The rise target is the label's laid-out position (known now that the
+        # window has been shown); slide up CREDIT_RISE_PX into it.
+        rest = self._credit_label.pos()
+        self._credit_rise.setStartValue(QPoint(rest.x(), rest.y() + self.CREDIT_RISE_PX))
+        self._credit_rise.setEndValue(rest)
+        self._credit_anim.start()
 
     def _toggle_theme(self) -> None:
         new_literal = "dark" if self._theme_literal == "high-contrast" else "high-contrast"

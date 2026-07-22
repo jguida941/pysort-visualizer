@@ -102,6 +102,110 @@ Files: src/app/ui_compare/window.py (+ small controller.py touches if needed).
   (single-owner architecture) and deletes the widget-level application — the invariant
   bank's stale-theme sweep + single-owner test verify the migration.
 
+## S1.8 — Post-review polish patch (USER-reported live artifacts + codex W4-r1 folds)
+
+### S1.8a Toolbar architecture (kills the live dark boxes AND the Benchmark weirdness)
+Root cause class: plain QWidget children inside the QToolBar paint the global
+`QWidget { background: bg }` rule on REAL displays (offscreen never reproduces it —
+that is why it survived two fixes). Structural fix, not another spot rule:
+1. Global sheet gains `QToolBar QWidget { background: transparent; }` (type-scoped —
+   covers fpsHolder, the stretch spacer, and any Qt-internal wrapper). fpsHolder's ID
+   rule may stay but is no longer load-bearing.
+2. RELOCATE "Export ▾" and "Benchmark" OUT of the toolbar into the data row, right of
+   Generate (neutral button styling; Generate remains the sole primary). The toolbar
+   keeps transport | FPS | Show values | HUD only — it fits at every sane width, so
+   the overflow extension becomes a rare fallback instead of default behavior at
+   1280px. The styled extension stays for extreme-narrow cases.
+3. The stretch spacer: exactly one QWidget, objectName "toolbarSpacer", sizePolicy
+   (Expanding, Preferred), covered by the type-scoped transparent rule — invisible at
+   every width (the "huge empty dark box" between HUD and Export was this spacer
+   painting bg). No builder discretion: this exact construction.
+
+### S1.8b Iconography — professional, deterministic, no emoji-font substitution
+(All decisions RESOLVED by the designer; API names verified against the installed
+PyQt6 by introspection — nothing left to builder judgment.)
+1. Transport action → icon mapping (QStyle.standardIcon, exact enums):
+   act_to_start→SP_MediaSkipBackward, act_step_back→SP_MediaSeekBackward,
+   act_play→SP_MediaPlay (and SP_MediaPause while running — swap in
+   _update_ui_state where the text swap lives today), act_step_fwd→
+   SP_MediaSeekForward, act_to_end→SP_MediaSkipForward. Actions become icon-only:
+   setText("") on all five; tooltips keep the words+shortcuts; iconSize 16 stays.
+2. Compare "Details" toggle: TEXT-ONLY flat toggle — icon removed entirely (ruling).
+3. Launcher ModeCard glyphs (▦ ⇄) and the ◐ theme toggle: QPainter-drawn token
+   pixmaps (technique of app_icon.py), 2x pixmap with setDevicePixelRatio(2),
+   logical 22px, color text_secondary: card 1 = three vertical bars (widths 4px,
+   heights 10/16/22, gaps 3); card 2 = two horizontal arrows (top pointing right,
+   bottom pointing left, 3px shafts); theme toggle = 20px circle, left half filled,
+   1.5px outline. No emoji/font glyphs anywhere in chrome.
+4. Export stays text "Export ▾".
+
+### S1.8c codex W4-r1 folds
+1. REAL-BUG: compare "Show values" QCheckBox still renders a solid-accent checked
+   indicator. RULING: convert it to a checkable QToolButton (QAbstractButton
+   setCheckable — documented) with text "Show values", objectName
+   "show_values_toggle" — the existing QToolButton:checked rule (surface_raised +
+   accent border + accent text) then applies with zero new QSS, and the control
+   vocabulary matches single mode. Signal rewires toggled→ the same slot the
+   checkbox used; QSettings behavior unchanged. (Rationale over indicator-restyle:
+   QSS check-glyph styling needs an image asset; the conversion needs none.)
+2. RISK: test_sidebar_spec's one-primary invariant must pixel/state-check the actual
+   named toggles (single Show values / HUD / Play checked, compare Show values,
+   Details checked) asserting zero solid-accent fills; counting QPushButtons alone
+   let finding 1 through.
+3. RISK→RULING: category headings are HEADINGS, not rows — exempt from the 40px row
+   rule by design (Primer group headers are shorter). Pin it intentionally:
+   HEADING_HEIGHT = 26 constant on the delegate + explicit test, so the height is a
+   decision, not an accident.
+
+### S1.8d Marquee (design ruling)
+Stays monochrome accent (hero restraint; op-colors would make the landing noisy).
+Micro-refinement only: active alpha 1.0, idle 0.35.
+
+LIVE-CHECK required for S1.8a (offscreen cannot prove it): user verifies no dark
+boxes on a real display after the patch.
+
+## S1.9 — Launcher pacing + developer credit (USER-AUTHORED, same invariant process)
+
+### S1.9a Marquee pacing
+The hero animation reads too fast. _TICK_MS 50 → 90, _HOLD_MS 1500 → 2000 (calmer,
+still alive). Constants pinned by test. (S1.8d alphas unchanged: active 1.0, idle 0.35.)
+
+### S1.9b Developer credit with entrance animation (the PyQt6-documented way)
+- New line directly UNDER the marquee, centered: "Developed by " (text_secondary) +
+  "Justin Guida" (semibold, theme.op_shift — the orange family already themed both
+  ways: #fb923c midnight / #bc4c00 paper; NO new tokens, no hex outside design_system).
+- Entrance: QGraphicsOpacityEffect + QPropertyAnimation per Qt docs — parallel group
+  of opacity 0→1 and an 8px upward slide, duration 600ms, QEasingCurve.OutCubic,
+  started single-shot 400ms after first show. Runs ONCE per launch (never loops);
+  after it finishes the effect rests at opacity 1.0 and the animation object is
+  released. Theme toggle re-resolves the colors live (the bank sweep must stay green).
+- Exposed constants for the pins: CREDIT_TEXT, CREDIT_ANIM_MS=600, CREDIT_DELAY_MS=400,
+  CREDIT_RISE_PX=8.
+- QT-DOC CAVEATS FOLDED (audit 2026-07-21, doc.qt.io citations in the audit report):
+  (1) QGraphicsOpacityEffect defaults to opacity 0.7 — the effect MUST be seeded to
+  0.0 at install, before the delayed start (else the credit flashes at 70% for
+  400ms). (2) "A QPropertyAnimation should always have a parent that controls its
+  lifespan" (animation-overview, Object ownership) — the QParallelAnimationGroup is
+  stored as self._credit_anim, parented to self._credit_label (PyQt GC would
+  otherwise silently kill the entrance); note start() defaults to KeepWhenStopped,
+  which is what we want since the group is parent-owned. (3) qtoolbar.html: off a
+  QMainWindow, addWidget items vanish from the overflow popup — RULING: every
+  load-bearing toolbar control is a plain QAction (pinned); the FPS QWidgetAction is
+  exempt (a slider in an overflow popup is useless; documented limitation accepted).
+  (4) Flagged unresolved (audit B6): the setGraphicsEffect ownership sentence was
+  not retrievable this session — do not re-install/swap the effect on theme change
+  (colors re-resolve via text, never via effect swap).
+### S1.9c Footer tuck
+Theme toggle ◐ (now the S1.8b painted icon) + version label move tight into the
+bottom-RIGHT corner (small, low-profile); "Resume last session" stays bottom-left.
+Nothing sits under the credit line.
+### S1.9 invariants (extend tests/test_sidebar_spec.py or test_launcher.py)
+1. Marquee _TICK_MS==90, _HOLD_MS==2000.
+2. Credit text exact; name segment color == theme.op_shift in BOTH themes (no hex).
+3. Animation pins: CREDIT_ANIM_MS==600, delay 400, rise 8; 2s after show the opacity
+   effect is 1.0 and no credit animation is Running (once-only proof).
+4. Footer: toggle+version x-positions in the right 20% of the window at 900px width.
+
 ## Wave close-out (conductor checklist, after S1.5+S1.6 reviewed)
 
 1. python scripts/gate.py → GATE: PASS; ruff; mypy strict on touched files.

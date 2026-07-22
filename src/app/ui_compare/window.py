@@ -12,7 +12,6 @@ from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -27,7 +26,6 @@ from PyQt6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
-    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -130,14 +128,13 @@ class CompareView(QWidget):
             layout.addWidget(placeholder)
             layout.addStretch(1)
 
+        # Text-only flat toggle: the icon is removed entirely so it reads as a
+        # quiet text button, not a second iconographic control (§S1.8b-2). The
+        # #details_toggle QSS rule keeps it flat until checked.
         details_btn = QToolButton()
         details_btn.setText("Details")
         details_btn.setCheckable(True)
         details_btn.setChecked(False)
-        details_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        details_btn.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogDetailedView)
-        )
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -340,9 +337,14 @@ class CompareView(QWidget):
         self.fps_spin.setFixedWidth(50)
         self.fps_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        # Show values
-        self.show_values_check = QCheckBox("Show values")
-        self.show_values_check.setObjectName("control_checkbox")
+        # Show values — a checkable QToolButton (not a QCheckBox) so the shared
+        # QToolButton:checked rule (surface_raised + accent border + accent text)
+        # styles the checked state with zero new QSS and the solid-accent check
+        # indicator disappears (§S1.8c-1). Same slot + QSettings wiring below.
+        self.show_values_check = QToolButton()
+        self.show_values_check.setText("Show values")
+        self.show_values_check.setCheckable(True)
+        self.show_values_check.setObjectName("show_values_toggle")
 
         # Collapse button
         self.controls_toggle = QPushButton("▼ Hide")

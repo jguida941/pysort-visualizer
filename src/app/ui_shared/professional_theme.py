@@ -95,6 +95,12 @@ def generate_stylesheet(theme: Theme) -> str:
         margin: {xs}px {sm}px;
     }}
 
+    /* Type-scoped: every plain QWidget child of the toolbar (fpsHolder, the
+       stretch spacer, any Qt-internal wrapper) shows the toolbar surface
+       instead of painting the darker global QWidget bg on real displays
+       (§S1.8a-1; offscreen never reproduces the artifact). */
+    QToolBar QWidget {{ background: transparent; }}
+
     /* ===================================================================
        BUTTONS
        =================================================================== */

@@ -64,6 +64,7 @@ from PyQt6.QtGui import (
     QColor,
     QFontDatabase,
     QHideEvent,
+    QIcon,
     QKeySequence,
     QPainter,
     QPaintEvent,
@@ -88,6 +89,7 @@ from PyQt6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStyle,
     QTabWidget,
     QTextBrowser,
     QTextEdit,
@@ -665,16 +667,34 @@ class AlgorithmVisualizerBase(QWidget):
         self.toolbar.setFloatable(False)
         self.toolbar.setIconSize(QSize(16, 16))
 
-        self.act_to_start = QAction("⏮", self)
+        # Transport actions are icon-only: deterministic QStyle standard media
+        # icons (no emoji-font substitution). Tooltips carry the words +
+        # shortcuts; the play action swaps play<->pause in _update_ui_state
+        # where the text swap used to live (§S1.8b-1).
+        style = self.style()
+
+        def _std_icon(pixmap: QStyle.StandardPixmap) -> QIcon:
+            # Bake into a detached pixmap-backed QIcon at the toolbar icon size:
+            # a standardIcon engine keeps a reference to the live
+            # stylesheet-proxied QStyle, which segfaults at interpreter teardown
+            # under the offscreen platform once every visualizer holds five.
+            if style is None:
+                return QIcon()
+            return QIcon(style.standardIcon(pixmap).pixmap(QSize(16, 16)))
+
+        self._icon_play = _std_icon(QStyle.StandardPixmap.SP_MediaPlay)
+        self._icon_pause = _std_icon(QStyle.StandardPixmap.SP_MediaPause)
+
+        self.act_to_start = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "", self)
         self.act_to_start.setToolTip("Jump to start (Reset)")
-        self.act_step_back = QAction("⏴", self)
+        self.act_step_back = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSeekBackward), "", self)
         self.act_step_back.setToolTip("Step backward (Left Arrow)")
-        self.act_play = QAction("▶ Play", self)
+        self.act_play = QAction(self._icon_play, "", self)
         self.act_play.setCheckable(True)
         self.act_play.setToolTip("Play / Pause (Space)")
-        self.act_step_fwd = QAction("⏵", self)
+        self.act_step_fwd = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSeekForward), "", self)
         self.act_step_fwd.setToolTip("Step forward (Right Arrow)")
-        self.act_to_end = QAction("⏭", self)
+        self.act_to_end = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipForward), "", self)
         self.act_to_end.setToolTip("Jump to end")
 
         # FPS control (reuses the existing slider + spinbox via a QWidgetAction)
@@ -712,9 +732,16 @@ class AlgorithmVisualizerBase(QWidget):
         self.act_hud.setCheckable(True)
         self.act_hud.setToolTip("Overlay the metrics HUD on the canvas")
 
+        # Exactly one stretch spacer, objectName so the type-scoped
+        # `QToolBar QWidget { background: transparent }` rule keeps it invisible
+        # at every width (the old "huge dark box" was this widget painting the
+        # global bg on real displays — §S1.8a-3).
         toolbar_spacer = QWidget()
+        toolbar_spacer.setObjectName("toolbarSpacer")
         toolbar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
+        # Export ▾ is built here but RELOCATED into the data row (right of
+        # Generate) — the QAction menu logic is unchanged (§S1.8a-2).
         self.tbtn_export = QToolButton()
         # The ▾ lives in the text; the global sheet zeroes the native
         # menu-indicator that otherwise painted an oversized chevron over the
@@ -730,9 +757,10 @@ class AlgorithmVisualizerBase(QWidget):
             if act is not None:
                 act.triggered.connect(lambda _checked=False, s=suffix: self._on_export_format(s))
         self.tbtn_export.setMenu(export_menu)
-        self.act_benchmark = QAction("Benchmark", self)
-        self.act_benchmark.setToolTip("Run a performance benchmark")
 
+        # Toolbar keeps transport | FPS | Show values | HUD only — it now fits
+        # at every sane width, so the overflow extension is a rare fallback
+        # (§S1.8a-2). Export ▾ and Benchmark live in the data row below.
         self.toolbar.addAction(self.act_to_start)
         self.toolbar.addAction(self.act_step_back)
         self.toolbar.addAction(self.act_play)
@@ -744,19 +772,13 @@ class AlgorithmVisualizerBase(QWidget):
         self.toolbar.addAction(self.act_show_values)
         self.toolbar.addAction(self.act_hud)
         self.toolbar.addWidget(toolbar_spacer)
-        self.toolbar.addWidget(self.tbtn_export)
-        self.toolbar.addAction(self.act_benchmark)
 
-        # Give the text actions a minimum width matching their label so the
-        # overflow extension takes over cleanly (whole button -> popup) instead
-        # of half-clipping/eliding the text (S1.7c).
-        for _act, _min_w in (
-            (self.act_show_values, 118),
-            (self.act_benchmark, 104),
-        ):
-            _btn = self.toolbar.widgetForAction(_act)
-            if _btn is not None:
-                _btn.setMinimumWidth(_min_w)
+        # Give the Show values text action a minimum width matching its label so
+        # the overflow extension takes over cleanly (whole button -> popup)
+        # instead of half-clipping/eliding the text (S1.7c).
+        _sv_btn = self.toolbar.widgetForAction(self.act_show_values)
+        if _sv_btn is not None:
+            _sv_btn.setMinimumWidth(118)
 
         self.act_to_start.triggered.connect(lambda: self._seek_from_shortcut(0))
         self.act_step_back.triggered.connect(self._on_step_back)
@@ -765,7 +787,6 @@ class AlgorithmVisualizerBase(QWidget):
         self.act_to_end.triggered.connect(lambda: self._seek_from_shortcut(len(self._steps)))
         self.act_show_values.toggled.connect(self.set_show_values)
         self.act_hud.toggled.connect(self._on_hud_toggled)
-        self.act_benchmark.triggered.connect(self._on_benchmark)
 
         root.addWidget(self.toolbar)
 
@@ -792,10 +813,16 @@ class AlgorithmVisualizerBase(QWidget):
         self.btn_random = QPushButton("Generate")
         self.btn_random.setToolTip("Generate random dataset")
         self.btn_random.setObjectName("primary")
+        # Benchmark relocated out of the toolbar to sit beside Export ▾, right of
+        # Generate; neutral styling (Generate stays the sole primary) — §S1.8a-2.
+        self.btn_benchmark = QPushButton("Benchmark")
+        self.btn_benchmark.setToolTip("Run a performance benchmark")
         data_layout.addWidget(self.le_input, 1)
         data_layout.addWidget(self.cmb_preset)
         data_layout.addWidget(self.le_seed)
         data_layout.addWidget(self.btn_random)
+        data_layout.addWidget(self.tbtn_export)
+        data_layout.addWidget(self.btn_benchmark)
         root.addWidget(self.data_row)
 
         # ---- Scrub row (Step x/y + slider) ----
@@ -934,7 +961,8 @@ class AlgorithmVisualizerBase(QWidget):
         self.btn_pause = QPushButton("Pause")
         self.btn_reset = QPushButton("Reset")
         self.btn_export = QPushButton("Export")
-        self.btn_benchmark = QPushButton("Benchmark")
+        # btn_benchmark is created up in the data row (§S1.8a-2); the remaining
+        # legacy buttons stay hidden here to feed the existing state machine.
         self.btn_step_fwd = QPushButton("▶")
         self.btn_step_back = QPushButton("◀")
         self.chk_labels = QCheckBox("Show values")
@@ -943,7 +971,6 @@ class AlgorithmVisualizerBase(QWidget):
             self.btn_pause,
             self.btn_reset,
             self.btn_export,
-            self.btn_benchmark,
             self.btn_step_fwd,
             self.btn_step_back,
             self.chk_labels,
@@ -1071,7 +1098,7 @@ class AlgorithmVisualizerBase(QWidget):
                 self.act_play.blockSignals(True)
                 self.act_play.setChecked(running)
                 self.act_play.blockSignals(False)
-            self.act_play.setText("⏸ Pause" if running else "▶ Play")
+            self.act_play.setIcon(self._icon_pause if running else self._icon_play)
 
     def _on_hud_toggled(self, checked: bool) -> None:
         self.set_show_hud(checked)
@@ -1571,12 +1598,11 @@ class AlgorithmVisualizerBase(QWidget):
             self.act_play.blockSignals(True)
             self.act_play.setChecked(running)
             self.act_play.blockSignals(False)
-            self.act_play.setText("⏸ Pause" if running else "▶ Play")
+            self.act_play.setIcon(self._icon_pause if running else self._icon_play)
             self.act_step_fwd.setEnabled(manual_forward_available)
             self.act_step_back.setEnabled(can_start_new and self._step_idx > 0)
             self.act_to_start.setEnabled(can_start_new and bool(self._initial_array))
             self.act_to_end.setEnabled(allow_scrub)
-            self.act_benchmark.setEnabled(can_start_new)
             self.tbtn_export.setEnabled(can_start_new and has_steps)
 
     # ---------- state and metrics
