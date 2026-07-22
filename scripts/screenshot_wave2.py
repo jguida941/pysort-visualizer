@@ -31,7 +31,11 @@ _THEMES = (("dark", "midnight"), ("high-contrast", "paper"))
 
 
 def _grab(widget: QWidget, path: Path) -> None:
-    widget.grab().save(str(path))
+    # QPixmap.save reports most write failures via a False return, not an
+    # exception — treat that as a hard failure so the gate cannot silently
+    # "save" nothing (Wave-2 review round-2 finding).
+    if not widget.grab().save(str(path)):
+        raise RuntimeError(f"QPixmap.save failed for {path}")
 
 
 def _make_child(window_cls: type[QMainWindow]) -> QMainWindow:

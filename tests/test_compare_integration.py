@@ -231,6 +231,37 @@ class TestThemeApplication:
                 settings.setValue("ui/theme", saved)
             settings.sync()
 
+    def test_active_pane_border_survives_visualizer_replacement(self, qapp):
+        """Swapping an algorithm rebuilds the pane's visualizer widget; the
+        fresh widget must regain the active-pane border immediately (Wave-2
+        review round-2 finding: it came back with an empty styleSheet)."""
+        from PyQt6.QtCore import QSettings
+
+        from app.ui_compare.window import CompareWindow
+        from app.ui_shared.constants import APP_NAME, ORG_NAME
+        from app.ui_shared.design_system import MIDNIGHT
+
+        settings = QSettings(ORG_NAME, APP_NAME)
+        saved = settings.value("ui/theme")
+        try:
+            window = CompareWindow()
+            window.apply_theme("dark")
+            assert window._focused_pane == "left"
+            assert MIDNIGHT.accent in window._view._left.visualizer.styleSheet()
+
+            window._view._replace_visualizer(window._view._left, "Quick Sort")
+            border = window._view._left.visualizer.styleSheet()
+            assert MIDNIGHT.accent in border, "border lost after visualizer replacement"
+
+            # The inactive pane must also be re-marked, not left blank
+            assert "transparent" in window._view._right.visualizer.styleSheet()
+        finally:
+            if saved is None:
+                settings.remove("ui/theme")
+            else:
+                settings.setValue("ui/theme", saved)
+            settings.sync()
+
 
 class TestKeyboardShortcuts:
     """Test keyboard shortcuts in compare mode."""

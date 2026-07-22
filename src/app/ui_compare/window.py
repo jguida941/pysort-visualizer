@@ -710,6 +710,15 @@ class CompareView(QWidget):
         if state.transport is not None:
             state.transport.set_capability("true_total", False)
 
+        # Restore the active/inactive pane border on the fresh visualizer —
+        # the old widget carried the styleSheet, the replacement starts blank
+        # (Wave-2 review round-2 finding).
+        parent = self.parent()
+        while parent is not None and not isinstance(parent, CompareWindow):
+            parent = parent.parent()
+        if parent is not None and hasattr(parent, "_update_focus_indicator"):
+            parent._update_focus_indicator()
+
         if state.title_label is not None:
             state.title_label.setText(algo_name)
         with contextlib.suppress(TypeError):

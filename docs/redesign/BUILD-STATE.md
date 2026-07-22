@@ -30,8 +30,22 @@ conductor session that shipped Wave 2 end-to-end (build + codex round + folds + 
   selectors") was factually wrong — verified 0 occurrences in the old QSS at af1d6b0; recorded as
   [ERRATA v3.1] in DESIGN-wave2.md. Full review text was scratch-only; the mapping above is the
   durable record.
-- **Wave 2 codex round 2** (re-review of af1d6b0..HEAD incl. folds): PENDING — conductor updates
-  this line with the verdict; fold REAL-BUGs before starting Wave 3.
+- **Wave 2 codex round 2** (re-review of af1d6b0..HEAD incl. folds): reject, but it VERIFIED all
+  round-1 folds work (bar_outline end-to-end by live probe, border retint on toggle, selector
+  rebuttal re-checked itself). 4 findings, disposition:
+  * FOLDED now: screenshot _grab checks QPixmap.save's bool (raises on False);
+    _replace_visualizer restores the active-pane border on the fresh visualizer widget
+    (+ test_active_pane_border_survives_visualizer_replacement).
+  * QUEUED → Wave 3 §5 verify-at-integration: base.py legend never assigns self.legend_label
+    (local `legend` ~779; PRE-EXISTING at af1d6b0:803/567) so _update_legend_text no-ops and
+    legend colors don't retint. Wave 3 REPLACES that legend with canvas-card chips — at
+    integration, verify the new chips retint on toggle; only if any legend-label path survives,
+    fix the assignment then.
+  * QUEUED → Wave 4 S1.6 sweep (NIT): app_icon.py gradient hexes (#2d7dd8/#6bb1ff — equal to
+    MIDNIGHT.accent_active/accent_hover; design specified literals) and base.py:902's
+    legend_fg fallback hex — classify/tokenize in the sweep.
+  Wave 3's end-of-wave review is the next full re-attack; no third Wave-2-only round (user
+  directive: one batched review per wave — round 2 was the fold-verification pass).
 
 ## Resume plan (in order)
 
