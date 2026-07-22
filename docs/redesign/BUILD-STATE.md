@@ -47,6 +47,28 @@ conductor session that shipped Wave 2 end-to-end (build + codex round + folds + 
   Wave 3's end-of-wave review is the next full re-attack; no third Wave-2-only round (user
   directive: one batched review per wave — round 2 was the fold-verification pass).
 
+## Review protocol v2 (lightweight semantic-TDD adaptation — adopted 2026-07-21)
+Source: the constellation's SOP census (review-convergence law + RED-first + discovery
+engines), adapted to this repo's scale. Four rules:
+1. **RED bank first.** tests/test_theme_invariants.py is the executable design-contract
+   bank (no-stale-theme sweep incl. widget-replacement metamorphic case, single-owner
+   app sheet, verbatim token tables, viz-cfg tracking, settings-literal discipline,
+   hex-literal ratchet). Each wave EXTENDS the bank from its design contracts BEFORE
+   building. Validated by attack-replay: the sweep fails on 8aada0c with exactly the
+   round-1 border finding, and fails on HEAD with the round-2 legend finding.
+2. **Pre-review gate.** Request a codex review only when: gate.py PASS + invariant bank
+   green (strict-xfails only for tracked debt) + screenshot matrix exit 0. Review
+   CLASSIFIES; the bank FINDS.
+3. **Convergence law.** Reviews are artifact-bound (cite the commit range; renaming/
+   editing bytes never resets the round count). After TWO reject/REVISE rounds on one
+   wave, no third prose-only round — remaining findings convert to executable REDs in
+   the bank and close through code+evidence. (Wave 2 closed exactly this way.)
+4. **Executable debt.** Known bugs live as strict xfails in the bank — they MUST fail
+   while the bug exists, and pytest ERRORS on XPASS so retirement is conscious. Never
+   prose-only debt. Current tracked debt: test_suite_rich_text + test_compare_rich_text
+   (the legend bug; Wave 3 §5 supersedes — at integration these XPASS-error and the
+   markers are deleted).
+
 ## Resume plan (in order)
 
 ### Wave 3 — NEXT. docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector). One builder.
