@@ -173,6 +173,11 @@ class LauncherWindow(QMainWindow):
         col.setContentsMargins(48, 40, 48, 28)
         col.setSpacing(24)
 
+        # Optically center the hero block in whatever vertical space the
+        # window offers (fullscreen included): 2:3 stretch above/below keeps
+        # it slightly above true center; the footer stays pinned at bottom.
+        col.addStretch(2)
+
         self._marquee = SortingMarquee(self._theme)
         col.addWidget(self._marquee)
 
@@ -210,7 +215,7 @@ class LauncherWindow(QMainWindow):
         cards.addStretch(1)
         col.addLayout(cards)
 
-        col.addStretch(1)
+        col.addStretch(3)
         col.addLayout(self._build_footer())
 
         root.addWidget(column)
