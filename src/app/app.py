@@ -263,6 +263,14 @@ class LauncherWindow(QMainWindow):
     CREDIT_DELAY_MS = 400
     CREDIT_RISE_PX = 8
 
+    # ModeCard staggered entrance (§S1.10c): both cards fade opacity 0->1 and
+    # rise CARD_RISE_PX (OutCubic); card 2 begins CARD_STAGGER_MS after card 1,
+    # once per launch via the same showEvent guard as the credit.
+    CARD_ANIM_MS = 450
+    CARD_DELAY_MS = 150
+    CARD_STAGGER_MS = 120
+    CARD_RISE_PX = 10
+
     def __init__(self) -> None:
         super().__init__()
         self._settings = QSettings(ORG_NAME, APP_NAME)
@@ -355,6 +363,35 @@ class LauncherWindow(QMainWindow):
         cards.addStretch(1)
         col.addLayout(cards)
 
+        # Staggered ModeCard entrance (§S1.10c). Per-card QGraphicsOpacityEffect
+        # seeded 0.0 (the effect defaults to 0.7 — doc caveat, else the cards
+        # flash before the delayed start) + a QParallelAnimationGroup PARENTED to
+        # its card (an unparented group is GC'd and the entrance silently never
+        # plays — animation-overview object-ownership rule). Order = single, then
+        # compare; started once, staggered, from showEvent.
+        self._card_effects: list[QGraphicsOpacityEffect] = []
+        self._card_anims: list[QParallelAnimationGroup] = []
+        self._card_rises: list[QPropertyAnimation] = []
+        for card in (self._single_card, self._compare_card):
+            effect = QGraphicsOpacityEffect(card)
+            effect.setOpacity(0.0)
+            card.setGraphicsEffect(effect)
+            group = QParallelAnimationGroup(card)
+            fade = QPropertyAnimation(effect, b"opacity", group)
+            fade.setDuration(self.CARD_ANIM_MS)
+            fade.setStartValue(0.0)
+            fade.setEndValue(1.0)
+            fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+            rise = QPropertyAnimation(card, b"pos", group)
+            rise.setDuration(self.CARD_ANIM_MS)
+            rise.setEasingCurve(QEasingCurve.Type.OutCubic)
+            group.addAnimation(fade)
+            group.addAnimation(rise)
+            self._card_effects.append(effect)
+            self._card_anims.append(group)
+            self._card_rises.append(rise)
+        self._cards_started = False
+
         col.addStretch(3)
         col.addLayout(self._build_footer())
 
@@ -429,6 +466,15 @@ class LauncherWindow(QMainWindow):
         if not self._credit_started:
             self._credit_started = True
             QTimer.singleShot(self.CREDIT_DELAY_MS, self._start_credit_animation)
+        # Staggered ModeCard entrance, ONCE (§S1.10c): card 1 at CARD_DELAY_MS,
+        # card 2 CARD_STAGGER_MS later.
+        if not self._cards_started:
+            self._cards_started = True
+            QTimer.singleShot(self.CARD_DELAY_MS, lambda: self._start_card_animation(0))
+            QTimer.singleShot(
+                self.CARD_DELAY_MS + self.CARD_STAGGER_MS,
+                lambda: self._start_card_animation(1),
+            )
 
     def _start_credit_animation(self) -> None:
         # The rise target is the label's laid-out position (known now that the
@@ -437,6 +483,24 @@ class LauncherWindow(QMainWindow):
         self._credit_rise.setStartValue(QPoint(rest.x(), rest.y() + self.CREDIT_RISE_PX))
         self._credit_rise.setEndValue(rest)
         self._credit_anim.start()
+
+    def _start_card_animation(self, index: int) -> None:
+        # Rise into the card's laid-out rest position (known post-show), fading
+        # opacity 0->1 in parallel. RESOLUTION (§S1.10c effect-removal caveat):
+        # the design said setGraphicsEffect(None) on finish, but that C++-DELETES
+        # the effect (QWidget deletes the prior effect), after which the entrance
+        # pin's effect.opacity() read raises RuntimeError. So the effect is LEFT
+        # installed at rest opacity 1.0 (identical to the proven credit pattern) —
+        # visually a no-op — and the ModeCard hover drop-shadow reclaims the
+        # single effect slot lazily on first hover (its own setGraphicsEffect
+        # replaces the now-inert opacity effect). Never swap the effect on theme
+        # change (§S1.9b caveat 4).
+        card = (self._single_card, self._compare_card)[index]
+        rise = self._card_rises[index]
+        rest = card.pos()
+        rise.setStartValue(QPoint(rest.x(), rest.y() + self.CARD_RISE_PX))
+        rise.setEndValue(rest)
+        self._card_anims[index].start()
 
     def _toggle_theme(self) -> None:
         new_literal = "dark" if self._theme_literal == "high-contrast" else "high-contrast"

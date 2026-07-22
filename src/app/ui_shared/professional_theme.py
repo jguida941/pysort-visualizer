@@ -195,6 +195,28 @@ def generate_stylesheet(theme: Theme) -> str:
         border-color: {theme.accent};
     }}
 
+    /* Transport (icon-only) buttons: FLAT at rest — transparent background AND
+       border, so no outlined-pill box frames the 16px glyphs (§S1.10a-2). Hover
+       is a quiet surface_raised fill; checked (Play->Pause) keeps the accent-
+       border toggle look, NEVER a solid fill. The #transportButton id (set in
+       base.py) beats the generic QToolButton rest rule; the explicit :checked
+       rule below re-wins the accent border over that flat rest rule. Text
+       toggles (Show values / HUD) keep the base outlined chrome untouched. */
+    QToolButton#transportButton {{
+        background: transparent;
+        border: 1px solid transparent;
+    }}
+
+    QToolButton#transportButton:hover {{
+        background: {theme.surface_raised};
+    }}
+
+    QToolButton#transportButton:checked {{
+        background: {theme.surface_raised};
+        color: {theme.accent};
+        border-color: {theme.accent};
+    }}
+
     /* Export ▾ menu button: kill the oversized menu-indicator chevron that
        painted over the button edge (the arrow is baked into the text). */
     QToolButton#exportButton::menu-indicator {{

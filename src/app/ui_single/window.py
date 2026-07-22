@@ -57,6 +57,10 @@ class SidebarDelegate(QStyledItemDelegate):
     """
 
     ROW_HEIGHT = 40
+    # Category rows are HEADINGS, not action rows (§S1.8c-3 ruling): shorter by
+    # decision, exempt from the 40px child-row rule. Pinned so the height is a
+    # decision, not an accident (codex W4-r2 made the ruling executable).
+    HEADING_HEIGHT = 26
     INDICATOR_PX = 3
     MAX_RADIUS = 6
     COMPLEXITY_TOKEN = "text_secondary"
@@ -182,8 +186,12 @@ class SidebarDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         size = super().sizeHint(option, index)
+        # Child rows (UserRole = algo-key string) keep the 40px action-row pin;
+        # category headings (non-string UserRole) collapse to HEADING_HEIGHT.
         if isinstance(index.data(Qt.ItemDataRole.UserRole), str):
             size.setHeight(self.ROW_HEIGHT)
+        else:
+            size.setHeight(self.HEADING_HEIGHT)
         return size
 
 
@@ -196,6 +204,9 @@ class SuiteWindow(QMainWindow):
         self._settings = QSettings(ORG_NAME, APP_NAME)
         self.setWindowTitle("PySort Visualizer")
         self.resize(1280, 900)
+        # Resizable above, never below usable: floor the shell so the toolbar
+        # row and canvas never collapse into unusable clutter (§S1.10b-1).
+        self.setMinimumSize(980, 640)
 
         theme = self._settings.value("ui/theme", "dark")
         if isinstance(theme, bytes):

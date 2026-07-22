@@ -138,9 +138,21 @@ widget QSS migrated into the global sheet (_apply_custom_styles deleted; sole
 per-widget survivor = the compare focus border, test-pinned). New
 tests/test_sidebar_spec.py (11) pins the user-authored spec incl. pixel sweeps.
 Baseline regenerated (private_guard re-index, same 2 offenders proven).
-LIVE-CHECK still owed: #fpsHolder transparency + styled extension chevron on a
-REAL display (offscreen cannot reproduce those artifacts). End-of-wave codex
-review pending at commit time — fold before Phase 2.
+**WAVE 4 CLOSED** (both codex rounds done per the convergence law; all findings
+folded or pinned). S1.8-S1.10 polish landed through the designer-led RED-bank
+process (tests/test_polish_spec.py, 19 pins incl. 5 Qt-doc-caveat pins from the
+official-docs audit): token-painted theme-adaptive transport glyphs (standardIcon
+identity pin RETIRED by designer supersession — platform pixmaps are theme-blind),
+flat transport chrome, Export/Benchmark in the data row, elastic FPS + 980x640
+window floor, heading-height ruling made executable, credit line + staggered card
+entrance (seeded-0.0 + parented-group caveats), marquee 90ms/2000ms. Amended
+ruling: setGraphicsEffect(None)-on-finish is IMPOSSIBLE (C++-deletes the effect,
+builder-proven) — effects rest installed at 1.0. User live-confirmed the toolbar
+dark boxes dead; remaining LIVE-CHECK: glyph contrast both themes, card stagger
+feel, extension chevron at extreme-narrow.
+**NEXT: Phase 2 (DESIGN-phase2-motion.md) via the same process — conductor runs
+the official-Qt-docs audit of that design's mechanisms (QTimer/paint loop,
+QSoundEffect for S2.B) and authors the RED bank BEFORE any builder dispatch.**
 ### Phase 2 — docs/redesign/DESIGN-phase2-motion.md (two slices: motion, sound). Its
 "1px outline pen bar_outline (keep)" assumption is now true.
 ### Phases 3-6 — docs/redesign/PHASE3-6-SEEDS.md (pinned decisions; items marked FABLE-REVIEW

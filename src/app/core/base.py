@@ -57,7 +57,7 @@ from typing import Any, get_type_hints
 
 from PIL import Image
 from PIL.ImageQt import fromqimage
-from PyQt6.QtCore import QRect, QSettings, QSize, Qt, QTimer
+from PyQt6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer
 from PyQt6.QtGui import (
     QAction,
     QBrush,
@@ -69,6 +69,8 @@ from PyQt6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QPixmap,
+    QPolygonF,
     QShortcut,
 )
 from PyQt6.QtWidgets import (
@@ -89,7 +91,6 @@ from PyQt6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
-    QStyle,
     QTabWidget,
     QTextBrowser,
     QTextEdit,
@@ -158,6 +159,97 @@ THEME_PRESETS: dict[str, dict[str, dict[str, str]]] = {
 
 DEFAULT_THEME = "dark"
 PRECOMPUTE_STEP_CAP = 10_000
+
+# --- Transport glyphs: token-painted, theme-adapting (§S1.10a) --------------
+# Platform QStyle.standardIcon media pixmaps are theme-blind (a fixed dark
+# triangle on every theme — audit D2, live-confirmed), so the five transport
+# marks are drawn HERE in ``theme.text`` (the launcher-icon technique: a 2x
+# pixmap with setDevicePixelRatio(2), logical 16px space) and regenerated in
+# ``apply_theme`` so both themes read bright-on-dark / dark-on-light.
+_TRANSPORT_LOGICAL = 16
+_TRANSPORT_SCALE = 2
+
+
+def _transport_pixmap(draw: Callable[[QPainter], None], color: str) -> QPixmap:
+    # A DPR-2 pixmap maps logical 16px coordinates onto the 32px device buffer,
+    # so ``draw`` works in logical space directly (matches app_icon.py).
+    pixmap = QPixmap(_TRANSPORT_LOGICAL * _TRANSPORT_SCALE, _TRANSPORT_LOGICAL * _TRANSPORT_SCALE)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    pixmap.setDevicePixelRatio(_TRANSPORT_SCALE)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    draw(painter)
+    painter.end()
+    return pixmap
+
+
+def _tri(edge: float, tip: float) -> QPolygonF:
+    """A filled triangle with a vertical base edge at ``edge`` and apex at
+    ``tip`` (tip < edge points left, tip > edge points right)."""
+    return QPolygonF([QPointF(edge, 3.5), QPointF(edge, 12.5), QPointF(tip, 8.0)])
+
+
+def _icon_skip_back(color: str) -> QIcon:
+    """|◀◀ jump-to-start: a left bar plus two left triangles."""
+
+    def draw(p: QPainter) -> None:
+        p.drawRect(QRectF(2.0, 4.0, 2.0, 8.0))
+        p.drawPolygon(_tri(9.5, 5.0))
+        p.drawPolygon(_tri(14.0, 9.5))
+
+    return QIcon(_transport_pixmap(draw, color))
+
+
+def _icon_seek_back(color: str) -> QIcon:
+    """◀◀ step-back: two left triangles."""
+
+    def draw(p: QPainter) -> None:
+        p.drawPolygon(_tri(8.0, 3.5))
+        p.drawPolygon(_tri(13.0, 8.5))
+
+    return QIcon(_transport_pixmap(draw, color))
+
+
+def _icon_play(color: str) -> QIcon:
+    """▶ play: one right triangle."""
+
+    def draw(p: QPainter) -> None:
+        p.drawPolygon(QPolygonF([QPointF(4.5, 3.0), QPointF(4.5, 13.0), QPointF(13.0, 8.0)]))
+
+    return QIcon(_transport_pixmap(draw, color))
+
+
+def _icon_pause(color: str) -> QIcon:
+    """▮▮ pause: two vertical bars."""
+
+    def draw(p: QPainter) -> None:
+        p.drawRect(QRectF(4.5, 3.0, 2.6, 10.0))
+        p.drawRect(QRectF(9.0, 3.0, 2.6, 10.0))
+
+    return QIcon(_transport_pixmap(draw, color))
+
+
+def _icon_seek_fwd(color: str) -> QIcon:
+    """▶▶ step-forward: two right triangles."""
+
+    def draw(p: QPainter) -> None:
+        p.drawPolygon(_tri(3.0, 8.0))
+        p.drawPolygon(_tri(8.0, 13.0))
+
+    return QIcon(_transport_pixmap(draw, color))
+
+
+def _icon_skip_fwd(color: str) -> QIcon:
+    """▶▶| jump-to-end: two right triangles plus a right bar."""
+
+    def draw(p: QPainter) -> None:
+        p.drawPolygon(_tri(2.0, 6.5))
+        p.drawPolygon(_tri(6.5, 11.0))
+        p.drawRect(QRectF(12.0, 4.0, 2.0, 8.0))
+
+    return QIcon(_transport_pixmap(draw, color))
 
 
 def _install_crash_hook() -> None:
@@ -667,35 +759,25 @@ class AlgorithmVisualizerBase(QWidget):
         self.toolbar.setFloatable(False)
         self.toolbar.setIconSize(QSize(16, 16))
 
-        # Transport actions are icon-only: deterministic QStyle standard media
-        # icons (no emoji-font substitution). Tooltips carry the words +
-        # shortcuts; the play action swaps play<->pause in _update_ui_state
-        # where the text swap used to live (§S1.8b-1).
-        style = self.style()
-
-        def _std_icon(pixmap: QStyle.StandardPixmap) -> QIcon:
-            # Bake into a detached pixmap-backed QIcon at the toolbar icon size:
-            # a standardIcon engine keeps a reference to the live
-            # stylesheet-proxied QStyle, which segfaults at interpreter teardown
-            # under the offscreen platform once every visualizer holds five.
-            if style is None:
-                return QIcon()
-            return QIcon(style.standardIcon(pixmap).pixmap(QSize(16, 16)))
-
-        self._icon_play = _std_icon(QStyle.StandardPixmap.SP_MediaPlay)
-        self._icon_pause = _std_icon(QStyle.StandardPixmap.SP_MediaPause)
-
-        self.act_to_start = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipBackward), "", self)
+        # Transport actions are icon-only: token-painted glyphs in theme.text
+        # (NOT the theme-blind platform standardIcon — §S1.10a supersedes the
+        # §S1.8b-1 bake). Tooltips carry the words + shortcuts; the play action
+        # swaps play<->pause via self._icon_play / self._icon_pause in
+        # _update_ui_state and _on_play_toggled. Icons are (re)generated from the
+        # active theme.text in _repaint_transport_icons(), called here and again
+        # on every apply_theme so both themes read bright-on-dark / dark-on-light.
+        self.act_to_start = QAction("", self)
         self.act_to_start.setToolTip("Jump to start (Reset)")
-        self.act_step_back = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSeekBackward), "", self)
+        self.act_step_back = QAction("", self)
         self.act_step_back.setToolTip("Step backward (Left Arrow)")
-        self.act_play = QAction(self._icon_play, "", self)
+        self.act_play = QAction("", self)
         self.act_play.setCheckable(True)
         self.act_play.setToolTip("Play / Pause (Space)")
-        self.act_step_fwd = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSeekForward), "", self)
+        self.act_step_fwd = QAction("", self)
         self.act_step_fwd.setToolTip("Step forward (Right Arrow)")
-        self.act_to_end = QAction(_std_icon(QStyle.StandardPixmap.SP_MediaSkipForward), "", self)
+        self.act_to_end = QAction("", self)
         self.act_to_end.setToolTip("Jump to end")
+        self._repaint_transport_icons()
 
         # FPS control (reuses the existing slider + spinbox via a QWidgetAction)
         fps_holder = QWidget()
@@ -712,7 +794,12 @@ class AlgorithmVisualizerBase(QWidget):
         self.sld_fps = QSlider(Qt.Orientation.Horizontal)
         self.sld_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
         self.sld_fps.setValue(self.cfg.fps_default)
-        self.sld_fps.setMaximumWidth(120)
+        # Elastic: the FPS slider breathes with the window instead of leaving
+        # dead right-side space, but stays within a usable 120..240px band
+        # (§S1.10b-2).
+        self.sld_fps.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.sld_fps.setMinimumWidth(120)
+        self.sld_fps.setMaximumWidth(240)
         self.sld_fps.setToolTip("Adjust animation speed")
         self.spn_fps = QSpinBox()
         self.spn_fps.setRange(self.cfg.fps_min, self.cfg.fps_max)
@@ -779,6 +866,21 @@ class AlgorithmVisualizerBase(QWidget):
         _sv_btn = self.toolbar.widgetForAction(self.act_show_values)
         if _sv_btn is not None:
             _sv_btn.setMinimumWidth(118)
+
+        # Tag the five icon-only transport buttons so the global sheet can give
+        # them FLAT rest chrome (transparent bg + border) — no outlined-pill box
+        # around the 16px glyphs. The text toggles (Show values / HUD) keep the
+        # base outlined QToolButton look; only these five are re-scoped (§S1.10a-2).
+        for _act in (
+            self.act_to_start,
+            self.act_step_back,
+            self.act_play,
+            self.act_step_fwd,
+            self.act_to_end,
+        ):
+            _tbtn = self.toolbar.widgetForAction(_act)
+            if _tbtn is not None:
+                _tbtn.setObjectName("transportButton")
 
         self.act_to_start.triggered.connect(lambda: self._seek_from_shortcut(0))
         self.act_step_back.triggered.connect(self._on_step_back)
@@ -1085,6 +1187,21 @@ class AlgorithmVisualizerBase(QWidget):
         """Resolve the active Theme token bundle from the stored legacy literal."""
         return theme_for_settings(self._theme)
 
+    def _repaint_transport_icons(self) -> None:
+        """(Re)generate the five transport glyphs in the active ``theme.text``
+        (§S1.10a). Called at construction and on every ``apply_theme`` so the
+        glyphs adapt on a theme toggle (platform standardIcon pixmaps do not).
+        The play action reflects the live play/pause state via the regenerated
+        ``self._icon_play`` / ``self._icon_pause``."""
+        color = self._theme_tokens().text
+        self._icon_play = _icon_play(color)
+        self._icon_pause = _icon_pause(color)
+        self.act_to_start.setIcon(_icon_skip_back(color))
+        self.act_step_back.setIcon(_icon_seek_back(color))
+        self.act_step_fwd.setIcon(_icon_seek_fwd(color))
+        self.act_to_end.setIcon(_icon_skip_fwd(color))
+        self.act_play.setIcon(self._icon_pause if self.act_play.isChecked() else self._icon_play)
+
     def _on_play_toggled(self, checked: bool) -> None:
         try:
             if checked and not self.pane.is_running:
@@ -1361,6 +1478,11 @@ class AlgorithmVisualizerBase(QWidget):
         if theme not in THEME_PRESETS:
             theme = DEFAULT_THEME
         self._theme = theme
+        # Repaint the transport glyphs in the new theme.text (§S1.10a). Guarded
+        # because apply_theme resolves theme.text from self._theme, but the
+        # toolbar (act_play et al.) is built later in __init__.
+        if hasattr(self, "act_play"):
+            self._repaint_transport_icons()
         preset = THEME_PRESETS[theme]
         for key, value in preset["cfg"].items():
             setattr(self.cfg, key, value)

@@ -206,6 +206,37 @@ Nothing sits under the credit line.
    effect is 1.0 and no credit animation is Running (once-only proof).
 4. Footer: toggle+version x-positions in the right 20% of the window at 900px width.
 
+## S1.10 — Toolbar icon repaint + responsive sizing + card entrance (USER-reported)
+
+### S1.10a Transport icons: token-painted, flat chrome (supersedes the S1.8b-1 bake)
+Live finding: macOS standardIcon pixmaps are platform-styled DARK glyphs — the audit's
+D2 note ("the enum guarantees semantics, not pixels") realized. RULINGS:
+1. The five transport glyphs are QPainter-drawn token pixmaps (the proven launcher
+   technique, DPR-2, logical 16px): skip-back |◀◀, seek-back ◀◀, play ▶ / pause ▮▮,
+   seek-fwd ▶▶, skip-fwd ▶▶|; glyph color theme.text (regenerated on apply_theme so
+   both themes read bright-on-dark / dark-on-light). Semantics unchanged from the
+   SP_Media mapping; only the pixels are ours now.
+2. Flat icon-button chrome (global sheet): toolbar icon-only QToolButtons render
+   background transparent + border transparent at rest; hover = surface_raised fill;
+   pressed/checked keep the existing accent treatment. The outlined-pill box around
+   16px glyphs is retired.
+### S1.10b Responsive toolbar + minimum window
+1. SuiteWindow.setMinimumSize(980, 640) — resizable above, never below usable.
+2. FPS slider elastic: sizePolicy Expanding, minimumWidth 120, maximumWidth 240 —
+   the row breathes with the window instead of leaving dead right-side space.
+### S1.10c Launcher card entrance (taste numbers, doc-silent, user-vetoable)
+ModeCards enter like the credit: per-card QGraphicsOpacityEffect (seeded 0.0 — the
+0.7-default caveat) + QParallelAnimationGroup (opacity 0→1 + CARD_RISE_PX up), parented
+to its card, stored in self._card_anims (GC caveat), OutCubic; CARD_ANIM_MS=450,
+CARD_DELAY_MS=150, CARD_STAGGER_MS=120 (card 2 starts 120ms after card 1), once per
+launch via the same showEvent guard as the credit. Constants exposed for pins.
+AMENDED RULING (builder STOP, empirically proven): setGraphicsEffect(None) on finish
+C++-DELETES the effect (a later .opacity() read raises RuntimeError), so the opacity
+effect STAYS installed at rest 1.0 (the proven credit pattern — visually inert); the
+ModeCard hover shadow reclaims the single effect slot lazily on first hover. Also:
+the S1.8b-1 standardIcon identity pin is RETIRED (superseded by the token-glyph pin;
+platform pixmaps are theme-blind — audit D2, live-confirmed).
+
 ## Wave close-out (conductor checklist, after S1.5+S1.6 reviewed)
 
 1. python scripts/gate.py → GATE: PASS; ruff; mypy strict on touched files.

@@ -19,7 +19,6 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
     QSizePolicy,
-    QStyle,
     QToolButton,
     QWidget,
 )
@@ -46,6 +45,11 @@ def clean_settings() -> Generator[QSettings, None, None]:
         "ui/theme", "viz/last_input", "viz/preset", "viz/seed", "viz/fps",
         "viz/show_values", "single/selected_algo", "single/hud_visible",
         "main/geometry",
+        # Compare keys too — this file constructs CompareWindow and toggles its
+        # controls, which PERSIST (codex W4-r2 REAL-BUG: the guard test wrote
+        # compare/show_values into the developer's real settings).
+        "compare/show_values", "compare/fps", "compare/left_algo",
+        "compare/right_algo", "compare/left/hud_visible", "compare/right/hud_visible",
     )
     saved = {key: settings.value(key) for key in keys}
     yield settings
@@ -178,14 +182,11 @@ class TestS18bIconography:
                 assert not act.icon().isNull(), f"{act.toolTip()}: icon missing"
                 assert act.text() == "", f"{act.toolTip()}: glyph text must be removed"
                 assert act.toolTip(), "tooltips carry the words"
-            # Exact identity for the idle play icon (SP_MediaPlay, per spec table).
-            style = viz.style()
-            assert style is not None
-            expected = style.standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
-            assert (
-                viz.act_play.icon().pixmap(QSize(16, 16)).toImage()
-                == expected.pixmap(QSize(16, 16)).toImage()
-            )
+            # NOTE: the original exact-identity assertion against
+            # standardIcon(SP_MediaPlay) was RETIRED by §S1.10a (designer
+            # supersession: platform pixmaps are theme-blind — audit D2,
+            # live-confirmed). Glyph correctness is now pinned by
+            # test_transport_glyphs_are_token_painted_both_themes.
         finally:
             window.close()
 
@@ -249,13 +250,18 @@ class TestS18cCheckedToggles:
             )
 
             toggles: list[QWidget] = []
-            for act in (viz.act_show_values, viz.act_hud):
+            for act in (viz.act_show_values, viz.act_hud, viz.act_play):
                 act.setChecked(True)
                 button = viz.toolbar.widgetForAction(act)
                 if button is not None:
                     toggles.append(button)
             compare._view.show_values_check.setChecked(True)
             toggles.append(compare._view.show_values_check)
+            # Details toggles too (codex W4-r2: guard must cover EVERY named
+            # checkable, incl. checked Play and compare Details).
+            for state in (compare._view._left, compare._view._right):
+                state.details_button.setChecked(True)
+                toggles.append(state.details_button)
 
             for widget in toggles:
                 ratio = _accent_fill_ratio(widget, accent)
@@ -266,6 +272,152 @@ class TestS18cCheckedToggles:
         finally:
             window.close()
             compare.close()
+
+
+# ---------------------------------------------- S1.8c-3 heading ruling pin ---
+
+
+class TestS18cHeadingRuling:
+    def test_category_heading_height_is_pinned(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """S1.8c-3 ruling made EXECUTABLE (codex W4-r2: the doc claimed the
+        ruling but no pin enforced it): headings are 26px by decision, exempt
+        from the 40px row rule."""
+        from app.ui_single.window import SidebarDelegate, SuiteWindow
+
+        assert SidebarDelegate.HEADING_HEIGHT == 26
+        window = SuiteWindow()
+        try:
+            sidebar = window._sidebar
+            model = sidebar.model()
+            assert model is not None
+            delegate = sidebar.itemDelegate()
+            assert isinstance(delegate, SidebarDelegate)
+            for i in range(sidebar.topLevelItemCount()):
+                idx = model.index(i, 0)
+                option = sidebar.viewOptions() if hasattr(sidebar, "viewOptions") else None
+                from PyQt6.QtWidgets import QStyleOptionViewItem
+
+                opt = option or QStyleOptionViewItem()
+                hint = delegate.sizeHint(opt, idx)
+                assert hint.height() == SidebarDelegate.HEADING_HEIGHT, (
+                    f"category {sidebar.topLevelItem(i).text(0)!r} height "
+                    f"{hint.height()} != {SidebarDelegate.HEADING_HEIGHT}"
+                )
+                # Child rows keep the 40px pin (Wave-4 §S1.7a).
+                child_idx = model.index(0, 0, idx)
+                if child_idx.isValid():
+                    assert delegate.sizeHint(opt, child_idx).height() == delegate.ROW_HEIGHT
+        finally:
+            window.close()
+
+
+# ------------------------------------------------- S1.10 repaint + resize ----
+
+
+class TestS110ToolbarRepaintAndSizing:
+    def test_transport_glyphs_are_token_painted_both_themes(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """S1.10a-1: glyph pixels come from theme.text (adapts on toggle) —
+        platform standardIcon pixmaps do NOT adapt (audit D2, live-confirmed)."""
+        from app.ui_single.window import SuiteWindow
+
+        window = SuiteWindow()
+        try:
+            for literal, theme_name in (("dark", "midnight"), ("high-contrast", "paper")):
+                window.apply_theme(literal)
+                glyph = QColor(get_theme(theme_name).text)
+                img = window.viz.act_play.icon().pixmap(QSize(16, 16)).toImage()
+                found = any(
+                    img.pixelColor(x, y) == glyph
+                    for x in range(img.width())
+                    for y in range(img.height())
+                )
+                assert found, f"{literal}: play glyph not painted in theme.text"
+        finally:
+            window.close()
+
+    def test_transport_buttons_flat_at_rest(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """S1.10a-2: no outlined-pill box around idle icon buttons — zero
+        border-token pixels on the unchecked, unhovered play button."""
+        from app.ui_single.window import SuiteWindow
+
+        window = SuiteWindow()
+        try:
+            window.apply_theme("dark")
+            theme = get_theme("midnight")
+            button = window.viz.toolbar.widgetForAction(window.viz.act_play)
+            assert button is not None
+            img = button.grab().toImage()
+            box_colors = {QColor(theme.border).rgb(), QColor(theme.border_strong).rgb()}
+            offenders = sum(
+                1
+                for x in range(img.width())
+                for y in range(img.height())
+                if img.pixelColor(x, y).rgb() in box_colors
+            )
+            assert offenders == 0, f"{offenders} border-box pixels on an idle icon button"
+        finally:
+            window.close()
+
+    def test_minimum_window_and_elastic_fps(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """S1.10b: window floor 980x640; FPS slider Expanding, 120..240."""
+        from app.ui_single.window import SuiteWindow
+
+        window = SuiteWindow()
+        try:
+            assert window.minimumWidth() >= 980 and window.minimumHeight() >= 640
+            slider = window.viz.sld_fps
+            assert slider.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Expanding
+            assert slider.minimumWidth() >= 120 and slider.maximumWidth() == 240
+        finally:
+            window.close()
+
+    def test_card_entrance_pins(
+        self, qapp: QApplication, clean_settings: QSettings
+    ) -> None:
+        """S1.10c: staggered card entrance — constants, seeded effects, parented
+        groups (both doc caveats), once-only rest at full opacity."""
+        from PyQt6.QtCore import QParallelAnimationGroup
+        from PyQt6.QtTest import QTest
+
+        from app.app import LauncherWindow
+
+        assert LauncherWindow.CARD_ANIM_MS == 450
+        assert LauncherWindow.CARD_DELAY_MS == 150
+        assert LauncherWindow.CARD_STAGGER_MS == 120
+        assert LauncherWindow.CARD_RISE_PX == 10
+
+        launcher = LauncherWindow()
+        try:
+            cards = (launcher._single_card, launcher._compare_card)
+            assert len(launcher._card_anims) == 2
+            for group, card in zip(launcher._card_anims, cards, strict=True):
+                assert isinstance(group, QParallelAnimationGroup)
+                assert group.parent() is card
+            for effect in launcher._card_effects:
+                assert effect.opacity() == 0.0  # seeded pre-show (0.7 caveat)
+
+            launcher.show()
+            settle = (
+                LauncherWindow.CARD_DELAY_MS
+                + LauncherWindow.CARD_STAGGER_MS
+                + LauncherWindow.CARD_ANIM_MS
+                + 600
+            )
+            QTest.qWait(settle)
+            for effect in launcher._card_effects:
+                assert abs(effect.opacity() - 1.0) < 1e-6
+            for group in launcher._card_anims:
+                assert group.state() != QAbstractAnimation.State.Running
+        finally:
+            launcher.close()
 
 
 # ------------------------------------------------------------ S1.9 launcher --
