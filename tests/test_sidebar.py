@@ -193,6 +193,30 @@ def test_switch_kills_finish_sweep(qapp, clean_settings) -> None:
         window.close()
 
 
+def test_natural_completion_fires_finish_once(qapp, clean_settings, caplog) -> None:
+    """codex W3 round-2 finding: a STREAMING run (total unknown) fired the
+    finish path twice — _advance_step on StopIteration AND the player's
+    completion callback — double-logging and overwriting the real benchmark
+    snapshot with a phantom-id one. Natural completion must finish exactly once."""
+    import logging
+
+    window = SuiteWindow()
+    try:
+        viz = window.viz
+        viz.le_input.setText("3,1,2")  # textEdited fix: no debounce armed
+        assert viz._ensure_run_is_ready()
+        assert viz._step_source is not None  # streaming source, total unknown
+
+        with caplog.at_level(logging.INFO, logger="sorting_viz"):
+            for _ in range(60):  # bubble on 3 elems finishes fast; extras no-op
+                viz.pane.step_forward()
+
+        finish_logs = [r for r in caplog.records if "Finished algo=" in r.getMessage()]
+        assert len(finish_logs) == 1, f"finish fired {len(finish_logs)}x, expected once"
+    finally:
+        window.close()
+
+
 def test_time_chip_matches_logical_clock(qapp, clean_settings) -> None:
     """Finding #3: the Time chip must show the CURRENT logical clock, not the
     value from one step earlier."""

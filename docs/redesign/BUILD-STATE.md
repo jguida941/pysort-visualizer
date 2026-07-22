@@ -101,6 +101,19 @@ border selector-scoped to the visualizer class (descendant-propagation double-bo
 pre-existing). Launcher hero block optically centered for fullscreen (29f5b88).
 HUD left/right asymmetry investigated: intentional (pane HUD hides while its Details
 panel is open — window.py:532), no change.
+**W3 codex round 2 (fold verification): reject with ONE finding, everything else
+explicitly verified clean (textEdited safety, availability widening, chips lifecycle,
+scoped border, containment, pin honesty-minus-one). The finding — streaming completion
+double-fired _start_finish_animation (duplicate log + phantom benchmark snapshot
+overwrite) — closed per convergence rule 3 as RED-then-fix: witnessed "finish fired 2x"
+via a real StopIteration run, then single-ownership fix (Player._finish callback owns
+the animation; _advance_step no longer calls it). Wave-3 review chain CLOSED (2 rounds
++ executable REDs; no round 3). Wave-4's end-of-wave review re-attacks everything.**
+**Wave-4 design v2: §S1.7 USER-AUTHORED Primer polish added** (sidebar ActionList rows
+replace the pills; one-primary button hierarchy; toolbar overflow/FPS-holder/Export-
+chevron/canvas-floor fixes; 4 new list_* tokens; 5 pinned invariants incl. pixel
+sweeps). FPS dark-holder is REAL on live displays (offscreen does not reproduce —
+earlier artifact ruling corrected); verify S1.7 fixes LIVE, not just offscreen.
 docs/redesign/DESIGN-wave3.md (sidebar/toolbar/chips/inspector); line refs verified at 5353de3.
 Preserve the Wave-2 contracts through the rebuild: SuiteWindow keyword-only on_home +
 Home-first menu action; apply_theme drives apply_app_theme(theme_for_settings(...)) then

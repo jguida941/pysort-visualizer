@@ -1250,9 +1250,9 @@ class AlgorithmVisualizerBase(QWidget):
         # We're at or past the end of recorded steps
         # Try to generate the next step
         if self._step_source is not None:
-            result = self._advance_step()
-            # _advance_step will trigger finish animation if done
-            return result
+            # On exhaustion _advance_step returns False and the Player's
+            # _finish() callback starts the finish animation exactly once.
+            return self._advance_step()
 
         # No more steps and no generator - we're already finished
         # Don't trigger finish animation again, just return false
@@ -2043,7 +2043,11 @@ class AlgorithmVisualizerBase(QWidget):
             step = next(self._step_source)
         except StopIteration:
             self._step_source = None
-            self._start_finish_animation()
+            # Do NOT start the finish animation here: returning False makes
+            # Player._step_once call _finish(), whose _after_finish_cb is the
+            # SINGLE owner of _start_finish_animation. Calling it here too
+            # double-fired the finish side effects on streaming completion
+            # (duplicate log + phantom benchmark snapshot; codex W3-r2).
             return False
         except Exception as exc:  # capture unexpected generator errors
             self._step_source = None
