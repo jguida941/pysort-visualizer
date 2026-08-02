@@ -566,7 +566,7 @@ def main() -> None:
     app.setOrganizationDomain(APP_DOMAIN)
     app.setOrganizationName(ORG_NAME)
     app.setApplicationName(APP_NAME)
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion("1.1.0")
     app.setWindowIcon(build_app_icon())
 
     settings = QSettings(ORG_NAME, APP_NAME)
