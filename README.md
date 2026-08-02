@@ -227,30 +227,6 @@ python scripts/dev/verify_metrics.py --preset random --csv verify_test.csv
 
 This tool helps validate that algorithms produce expected step counts, comparisons, swaps, and maintain deterministic behavior across runs.
 
-### Test Gate
-
-A whole-suite `pytest -q` hangs on this repo (a few legacy modules call `app.exec()` at
-import time, and shared-QApplication teardown can segfault). Run the per-file gate instead —
-it executes every module in its own offscreen-Qt subprocess and compares against a recorded
-baseline, so it fails only on a genuine regression:
-
-```bash
-QT_QPA_PLATFORM=offscreen python scripts/dev/gate.py
-python scripts/dev/gate.py --update-baseline   # after intentionally changing outcomes
-```
-
-### Regenerating Screenshots & Demo Media
-
-Every image and video in `img/` is generated offscreen from a fixed seed, so a re-run
-produces the same framing and any diff reflects a real UI change:
-
-```bash
-QT_QPA_PLATFORM=offscreen PYTHONPATH=src python scripts/dev/capture_media.py
-```
-
-This renders the launcher, both workspaces, both themes, one still per registered algorithm,
-and stitches `demo.mp4` / `demo.gif` with ffmpeg (required on `PATH` for the video).
-
 ### Testing
 
 - `tests/` contains comprehensive test coverage:
@@ -269,9 +245,7 @@ and stitches `demo.mp4` / `demo.gif` with ffmpeg (required on `PATH` for the vid
 
 ### Documentation
 
-- `docs/ROADMAP.md` tracks upcoming milestones
-- `docs/audit.md` and `docs/phase.md` store UX and technical audits
-- Inline code comments provide implementation details
+- This README and inline code comments are the authoritative references
 
 
 ## Repository Layout
@@ -335,14 +309,6 @@ pysort-visualizer/                # Recently renamed from UI_UPDATE_PYSORT
 - Added `verify_metrics.py` for offline algorithm metrics verification
 - Supports CSV output for detailed analysis
 - Validates step counts, comparisons, swaps, and inversions
-
-
-## Roadmap & Known Gaps
-
-- **Packaging & distribution:** Installers and CI pipelines are tracked in `docs/ROADMAP.md` and not yet implemented—run from source for now.
-- **Documentation:** CONTRIBUTING guidelines and an in-depth user guide are planned. This README, roadmap, and inline code comments are the authoritative references today.
-- **Performance optimizations:** SIMD implementations for certain algorithms are experimental (see `native/radix_simd.cpp`).
-- **Additional algorithms:** Future additions may include Introsort, Gnome Sort, and other educational algorithms.
 
 
 ## License & Support
