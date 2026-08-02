@@ -30,9 +30,6 @@ dist/
 Thumbs.db
 
 # Documentation drafts (not for commit)
-docs/3D_VISUALIZATION_FEATURES.md
-docs/ARCHITECTURE.md
-docs/CODEBASE_SUMMARY.md
-docs/FEATURE_PROPOSALS.md
-docs/QUICK_START_IMPLEMENTATION.md
+# Files stay on disk; they are simply not versioned.
+docs/
 3D_VISUALIZATION_ROADMAP.md

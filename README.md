@@ -5,25 +5,54 @@ A PyQt6 desktop playground for exploring classic sorting algorithms through dete
 
 ## Demo
 
-https://github.com/user-attachments/assets/f12479b1-5313-40b8-a8ac-8794449105e7
+Bubble, Quick, Merge and Heap sort running back to back on the same 28-element dataset:
+
+![Demo](img/demo.gif)
+
+*(Also available as [`img/demo.mp4`](img/demo.mp4) for a smoother, full-resolution playback.)*
+
+
+## The App
+
+### Launcher
+Pick a workspace: one algorithm in depth, or two side by side.
+
+![Launcher](img/launcher.png)
+
+### Single Visualizer
+The full workspace — categorised algorithm sidebar, transport bar, dataset/preset row,
+scrubbable timeline, live metric chips, narration, and a details pane driven by the
+algorithm registry.
+
+![Single Visualizer](img/single-view.png)
+
+### Compare Mode
+Two algorithms racing the same dataset with synchronised transport, each pane carrying its
+own HUD of comparisons, swaps, writes, steps, and elapsed time.
+
+![Compare Mode](img/compare-view.png)
+
+### High-Contrast (Light) Theme
+**View → High Contrast Mode** switches the whole app to a light, accessible palette. Same
+frame as the single-visualizer shot above, retinted end to end:
+
+![High Contrast Theme](img/single-view-high-contrast.png)
 
 
 ## Algorithm Visualizations
 
-### Bubble Sort
-![Bubble Sort](img/bubble-sort.png)
+Every registered algorithm, captured mid-run from the same seeded dataset so the
+highlight colours (compare / swap / pivot / merge / key / shift) are actually lit.
 
-### Insertion Sort
-![Insertion Sort](img/insertion-sort.png)
-
-### Merge Sort
-![Merge Sort](img/merge-sort.png)
-
-### Quick Sort
-![Quick Sort](img/quick-sort.png)
-
-### CSV Export
-![CSV Export](img/csv-export.png)
+| | |
+|---|---|
+| **Bubble Sort**<br>![Bubble Sort](img/algo-bubble-sort.png) | **Insertion Sort**<br>![Insertion Sort](img/algo-insertion-sort.png) |
+| **Selection Sort**<br>![Selection Sort](img/algo-selection-sort.png) | **Heap Sort**<br>![Heap Sort](img/algo-heap-sort.png) |
+| **Shell Sort**<br>![Shell Sort](img/algo-shell-sort.png) | **Merge Sort**<br>![Merge Sort](img/algo-merge-sort.png) |
+| **Quick Sort**<br>![Quick Sort](img/algo-quick-sort.png) | **Cocktail Shaker Sort**<br>![Cocktail Shaker Sort](img/algo-cocktail-shaker-sort.png) |
+| **Comb Sort**<br>![Comb Sort](img/algo-comb-sort.png) | **Counting Sort**<br>![Counting Sort](img/algo-counting-sort.png) |
+| **Radix Sort (LSD)**<br>![Radix Sort LSD](img/algo-radix-sort-lsd.png) | **Bucket Sort**<br>![Bucket Sort](img/algo-bucket-sort.png) |
+| **Timsort Trace**<br>![Timsort Trace](img/algo-timsort-trace.png) | |
 
 
 ## Feature Highlights
@@ -34,7 +63,7 @@ https://github.com/user-attachments/assets/f12479b1-5313-40b8-a8ac-8794449105e7
 - **Reproducible data presets:** Generate random, nearly-sorted, reverse, reverse-run, few-unique, or already-sorted datasets with a visible seed so anyone can recreate a run exactly.
 - **Instrumented playback:** Stepping, scrubbing, and timed playback all derive from the same checkpointed replay buffer. You can always step backward or jump to any frame without drift.
 - **Export & benchmark suite:** Export traces to CSV/JSON/PNG/GIF and run a batch benchmark that sweeps algorithms against the active dataset configuration and writes a CSV report.
-- **Metrics Verification Tool:** New `scripts/verify_metrics.py` allows offline verification of algorithm metrics including step counts, comparisons, swaps, and inversion counts.
+- **Metrics Verification Tool:** New `scripts/dev/verify_metrics.py` allows offline verification of algorithm metrics including step counts, comparisons, swaps, and inversion counts.
 - **Accessibility & persistence:** Dark and high-contrast themes, tooltip theming, saved window geometry, FPS, presets, and the last custom array all round-trip through `QSettings`.
 - **Robust logging:** A hardened `sys.excepthook` writes to a rotating log via `platformdirs` (if available) before surfacing runtime errors in the UI.
 - **Comprehensive test suite:** Over 30 test files covering UI components, algorithm correctness, keyboard shortcuts, replay determinism, export serialization, and property-based testing with Hypothesis.
@@ -193,13 +222,37 @@ The new `verify_metrics.py` script allows offline verification of algorithm beha
 
 ```bash
 # Run metrics verification for specific presets and seeds
-python scripts/verify_metrics.py --preset reverse_run --seed 34554345 34554346
+python scripts/dev/verify_metrics.py --preset reverse_run --seed 34554345 34554346
 
 # Output to CSV for analysis
-python scripts/verify_metrics.py --preset random --csv verify_test.csv
+python scripts/dev/verify_metrics.py --preset random --csv verify_test.csv
 ```
 
 This tool helps validate that algorithms produce expected step counts, comparisons, swaps, and maintain deterministic behavior across runs.
+
+### Test Gate
+
+A whole-suite `pytest -q` hangs on this repo (a few legacy modules call `app.exec()` at
+import time, and shared-QApplication teardown can segfault). Run the per-file gate instead —
+it executes every module in its own offscreen-Qt subprocess and compares against a recorded
+baseline, so it fails only on a genuine regression:
+
+```bash
+QT_QPA_PLATFORM=offscreen python scripts/dev/gate.py
+python scripts/dev/gate.py --update-baseline   # after intentionally changing outcomes
+```
+
+### Regenerating Screenshots & Demo Media
+
+Every image and video in `img/` is generated offscreen from a fixed seed, so a re-run
+produces the same framing and any diff reflects a real UI change:
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH=src python scripts/dev/capture_media.py
+```
+
+This renders the launcher, both workspaces, both themes, one still per registered algorithm,
+and stitches `demo.mp4` / `demo.gif` with ffmpeg (required on `PATH` for the video).
 
 ### Testing
 
@@ -243,14 +296,20 @@ pysort-visualizer/                # Recently renamed from UI_UPDATE_PYSORT
 │       ├── ui_single/            # Single visualizer window
 │       ├── ui_compare/           # Compare mode (recently fixed!)
 │       └── ui_shared/            # Reusable widgets with enhanced functionality
-├── scripts/
+├── scripts/                      # User-facing entry points
 │   ├── setup.sh                  # macOS/Linux bootstrap (venv + pip install)
 │   ├── setup.bat                 # Windows bootstrap (venv + pip install)
 │   ├── run.sh                    # macOS/Linux automated launcher
 │   ├── run.py                    # Cross-platform automated launcher
-│   └── verify_metrics.py         # NEW: Metrics verification tool
+│   └── dev/                      # Maintainer tooling (not needed to run the app)
+│       ├── gate.py               # Per-file pytest gate vs. a recorded baseline
+│       ├── gate_baseline.json    # The recorded baseline
+│       ├── capture_media.py      # Regenerates every README screenshot + demo video
+│       ├── screenshot_wave2.py   # Wave 2 both-themes render gate
+│       └── verify_metrics.py     # Offline metrics verification tool
 ├── tests/                        # Comprehensive test suite (30+ test files)
-├── docs/                         # Roadmap, audits, supporting notes
+├── img/                          # README screenshots and demo media (generated)
+├── docs/                         # Roadmap, audits, supporting notes (not versioned)
 ├── native/radix_simd.cpp         # Optional SIMD prototype
 ├── requirements.txt              # Runtime dependencies
 ├── pyproject.toml                # Build, lint, and type-check configuration

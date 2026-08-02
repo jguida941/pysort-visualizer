@@ -7,7 +7,7 @@ render in both themes, so any construction/grab failure is reported and the
 process exits non-zero rather than silently skipping.
 
 Usage:
-    QT_QPA_PLATFORM=offscreen .venv/bin/python scripts/screenshot_wave2.py [out_dir]
+    QT_QPA_PLATFORM=offscreen .venv/bin/python scripts/dev/screenshot_wave2.py [out_dir]
 """
 
 from __future__ import annotations

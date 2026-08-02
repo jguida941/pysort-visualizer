@@ -17,9 +17,9 @@ improve (fewer failures / better status) still pass and are reported.
 
 Usage::
 
-    python scripts/gate.py                 # compare against baseline, gate
-    python scripts/gate.py --update-baseline
-    python scripts/gate.py --jobs 8
+    python scripts/dev/gate.py                 # compare against baseline, gate
+    python scripts/dev/gate.py --update-baseline
+    python scripts/dev/gate.py --jobs 8
 
 Stdlib only; ruff- and mypy-strict clean.
 """
@@ -39,7 +39,7 @@ from pathlib import Path
 
 # --- locations ---------------------------------------------------------------
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
 DEFAULT_BASELINE = Path(__file__).resolve().parent / "gate_baseline.json"
 
@@ -256,9 +256,9 @@ def run_all(names: list[str], python: str, jobs: int) -> dict[str, RunResult]:
 
 _BASELINE_COMMENT = (
     "Phase 0.5 per-file pytest gate baseline. Regenerate with "
-    "`python scripts/gate.py --update-baseline`. Status is per-module; `failed` "
+    "`python scripts/dev/gate.py --update-baseline`. Status is per-module; `failed` "
     "lists failing/erroring node ids. `pytest -q` on the whole suite hangs, so "
-    "each module is run isolated (see scripts/gate.py)."
+    "each module is run isolated (see scripts/dev/gate.py)."
 )
 
 

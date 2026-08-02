@@ -42,6 +42,22 @@ from app.ui_shared.professional_theme import apply_app_theme
 
 load_all_algorithms()
 
+def _cap_card_height(card: QFrame) -> None:
+    """Stop a control card from stretching, without ever clipping its contents.
+
+    These rows were pinned with a flat ``setMaximumHeight(50)``. The tallest
+    control in them is the outlined "Show values" QToolButton, whose sizeHint is
+    36px, and the card needs 61px to seat that: 8+8 layout margins *plus* a 5px
+    QFrame frameWidth and the frame's own 4/5 contents margins. At 50 the button
+    was squeezed to 25px and Qt sliced its pill border and label -- at EVERY
+    window width, which is why the clipping looked unrelated to resizing.
+
+    Capping at the card's own sizeHint keeps the row from growing while
+    guaranteeing it can never crush a child again, and it re-derives itself if
+    the font, padding or frame style ever changes.
+    """
+    card.setMaximumHeight(card.sizeHint().height())
+
 
 @dataclass(slots=True)
 class _SideState:
@@ -296,7 +312,7 @@ class CompareView(QWidget):
         self.preset_combo.currentIndexChanged.connect(self._on_preset_or_seed_changed)
         self.seed_edit.textChanged.connect(self._on_preset_or_seed_changed)
 
-        card.setMaximumHeight(50)
+        _cap_card_height(card)
         return card
 
     def _build_transport_card(self) -> QFrame:
@@ -328,7 +344,7 @@ class CompareView(QWidget):
         self.fps_slider = QSlider(Qt.Orientation.Horizontal)
         self.fps_slider.setRange(1, 60)
         self.fps_slider.setValue(24)
-        self.fps_slider.setFixedWidth(200)
+        self.fps_slider.setFixedWidth(140)
 
         self.fps_spin = QSpinBox()
         self.fps_spin.setRange(1, 60)
@@ -361,10 +377,14 @@ class CompareView(QWidget):
         layout.addWidget(self.step_back_button)
         layout.addWidget(self.step_forward_button)
         layout.addWidget(self.benchmark_button)
-        layout.addStretch()
+        # Split the slack 3:1 around the FPS group instead of parking it hard
+        # right, so the group sits in from the edge while Show values / Hide stay
+        # flush right where they were.
+        layout.addStretch(3)
         layout.addWidget(fps_label)
         layout.addWidget(self.fps_slider)
         layout.addWidget(self.fps_spin)
+        layout.addStretch(1)
         layout.addWidget(self.show_values_check)
         layout.addWidget(self.controls_toggle)
 
@@ -379,7 +399,7 @@ class CompareView(QWidget):
         self.show_values_check.toggled.connect(self._on_show_values_toggled)
         self.benchmark_button.clicked.connect(self._on_benchmark_clicked)
 
-        card.setMaximumHeight(50)
+        _cap_card_height(card)
         self._update_transport_capabilities()
         return card
 

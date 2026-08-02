@@ -71,6 +71,7 @@ from PyQt6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
+    QResizeEvent,
     QShortcut,
 )
 from PyQt6.QtWidgets import (
@@ -159,6 +160,14 @@ THEME_PRESETS: dict[str, dict[str, dict[str, str]]] = {
 
 DEFAULT_THEME = "dark"
 PRECOMPUTE_STEP_CAP = 10_000
+
+# Toolbar width below which the bar drops to compact chrome. Measured, not
+# guessed: full chrome needs ~909px and the 980px window floor leaves the bar
+# ~699px, so anything under ~900 is where Show values/HUD started disappearing
+# into the overflow chevron. The hysteresis band keeps a slow drag across the
+# boundary from strobing the layout.
+_TOOLBAR_COMPACT_W = 900
+_TOOLBAR_COMPACT_HYSTERESIS = 48
 
 # --- Transport glyphs: token-painted, theme-adapting (§S1.10a) --------------
 # Platform QStyle.standardIcon media pixmaps are theme-blind (a fixed dark
@@ -661,6 +670,8 @@ class AlgorithmVisualizerBase(QWidget):
         self.algo_func: AlgorithmFunc = algo_func
         self.title = algo_info.name
         self._show_controls = show_controls
+        self._toolbar_compact = False
+        self._toolbar_separators: list[QAction] = []
         stored_theme = self._settings.value("ui/theme", DEFAULT_THEME)
         if isinstance(stored_theme, bytes):
             stored_theme = stored_theme.decode()
@@ -803,7 +814,10 @@ class AlgorithmVisualizerBase(QWidget):
         self.sld_fps.setValue(self.cfg.fps_default)
         # Elastic: the FPS slider breathes with the window instead of leaving
         # dead right-side space, but stays within a usable 120..240px band
-        # (§S1.10b-2).
+        # (§S1.10b-2, pinned by tests/test_polish_spec.py). Below the compact
+        # threshold it hides outright rather than shrinking to a stub — the
+        # spinbox beside it still shows and edits the value, so nothing is lost
+        # (see _apply_toolbar_density).
         self.sld_fps.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.sld_fps.setMinimumWidth(120)
         self.sld_fps.setMaximumWidth(240)
@@ -860,16 +874,20 @@ class AlgorithmVisualizerBase(QWidget):
         self.toolbar.addAction(self.act_play)
         self.toolbar.addAction(self.act_step_fwd)
         self.toolbar.addAction(self.act_to_end)
-        self.toolbar.addSeparator()
+        sep_transport = self.toolbar.addSeparator()
         self.toolbar.addAction(self.act_fps)
-        self.toolbar.addSeparator()
+        sep_fps = self.toolbar.addSeparator()
         self.toolbar.addAction(self.act_show_values)
         self.toolbar.addAction(self.act_hud)
         self.toolbar.addWidget(toolbar_spacer)
+        # Held for compact mode: separators are the first chrome to go when the
+        # bar runs out of room (see _apply_toolbar_density).
+        self._toolbar_separators = [s for s in (sep_transport, sep_fps) if s is not None]
 
         # Give the Show values text action a minimum width matching its label so
         # the overflow extension takes over cleanly (whole button -> popup)
-        # instead of half-clipping/eliding the text (S1.7c).
+        # instead of half-clipping/eliding the text (S1.7c). Compact mode now
+        # keeps the bar from reaching that fallback at usable window sizes.
         _sv_btn = self.toolbar.widgetForAction(self.act_show_values)
         if _sv_btn is not None:
             _sv_btn.setMinimumWidth(118)
@@ -1187,6 +1205,52 @@ class AlgorithmVisualizerBase(QWidget):
         self._set_narration()
         self._render_chips()
         self._update_ui_state("idle")
+
+    # ---------- responsive toolbar ----------
+
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
+        super().resizeEvent(event)
+        self._apply_toolbar_density()
+
+    def _apply_toolbar_density(self) -> None:
+        """Shed toolbar CHROME before Qt evicts a CONTROL into the overflow popup.
+
+        The bar's fixed content (5 transport buttons, the FPS group, Show values,
+        HUD) plus 16px inter-item spacing and two 33px separators needs ~909px.
+        At the 980px window floor the bar only gets ~699px, so Qt's extension
+        swallowed Show values and HUD -- the toggles vanished behind a chevron
+        exactly when the window was too small to go hunting for them.
+
+        Compact mode reclaims the ~226px that was pure whitespace: the
+        separators go first, then the FPS slider (its spinbox still shows and
+        edits the value, so no capability is lost). Controls always stay on the
+        bar. Restoring uses a wider threshold than collapsing so a drag that
+        lands on the boundary cannot strobe the layout.
+        """
+        toolbar = getattr(self, "toolbar", None)
+        if toolbar is None:
+            return
+        width = toolbar.width()
+        if width <= 0:
+            return
+
+        compact = self._toolbar_compact
+        if not compact and width < _TOOLBAR_COMPACT_W:
+            compact = True
+        elif compact and width > _TOOLBAR_COMPACT_W + _TOOLBAR_COMPACT_HYSTERESIS:
+            compact = False
+        if compact == self._toolbar_compact:
+            return
+        self._toolbar_compact = compact
+
+        for separator in self._toolbar_separators:
+            separator.setVisible(not compact)
+        slider = getattr(self, "sld_fps", None)
+        if slider is not None:
+            slider.setVisible(not compact)
+        layout = toolbar.layout()
+        if layout is not None:
+            layout.setSpacing(6 if compact else 16)
 
     # ---------- Wave 3: toolbar / chips / cards ----------
 

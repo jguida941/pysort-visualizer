@@ -1,5 +1,5 @@
 {
-  "_comment": "Phase 0.5 per-file pytest gate baseline. Regenerate with `python scripts/gate.py --update-baseline`. Status is per-module; `failed` lists failing/erroring node ids. `pytest -q` on the whole suite hangs, so each module is run isolated (see scripts/gate.py).",
+  "_comment": "Phase 0.5 per-file pytest gate baseline. Regenerate with `python scripts/dev/gate.py --update-baseline`. Status is per-module; `failed` lists failing/erroring node ids. `pytest -q` on the whole suite hangs, so each module is run isolated (see scripts/dev/gate.py).",
   "files": {
     "tests/comprehensive_test.py": {
       "failed": [],

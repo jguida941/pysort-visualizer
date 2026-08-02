@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 #       segfaults the shared session QApplication.
 # Quarantining them here lets collection complete. Per-file rehabilitation is
 # tracked as Phase 0.5 debt. Keep this list in sync with ``QUARANTINED`` in
-# scripts/gate.py -- the per-file gate runner skips the exact same modules.
+# scripts/dev/gate.py -- the per-file gate runner skips the exact same modules.
 # ---------------------------------------------------------------------------
 collect_ignore = [
     "final_test.py",
