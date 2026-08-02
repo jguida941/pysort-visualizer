@@ -5,11 +5,12 @@ A PyQt6 desktop playground for exploring classic sorting algorithms through dete
 
 ## Demo
 
-Bubble, Quick, Merge and Heap sort running back to back on the same 28-element dataset:
+Bubble Sort, then Quick Sort in the single visualizer, then Compare Mode racing two
+algorithms — all on the same 28-element dataset:
 
 ![Demo](img/demo.gif)
 
-*(Also available as [`img/demo.mp4`](img/demo.mp4) for a smoother, full-resolution playback.)*
+*(Also available as [`img/demo.mp4`](img/demo.mp4) for full-resolution playback.)*
 
 
 ## The App
@@ -41,18 +42,14 @@ frame as the single-visualizer shot above, retinted end to end:
 
 ## Algorithm Visualizations
 
-Every registered algorithm, captured mid-run from the same seeded dataset so the
-highlight colours (compare / swap / pivot / merge / key / shift) are actually lit.
+A representative spread, each captured mid-run from the same seeded dataset so the
+highlight colours (compare / swap / pivot / merge / key / shift) are actually lit. All
+13 registered algorithms are listed in the [catalog below](#algorithm-catalog).
 
 | | |
 |---|---|
-| **Bubble Sort**<br>![Bubble Sort](img/algo-bubble-sort.png) | **Insertion Sort**<br>![Insertion Sort](img/algo-insertion-sort.png) |
-| **Selection Sort**<br>![Selection Sort](img/algo-selection-sort.png) | **Heap Sort**<br>![Heap Sort](img/algo-heap-sort.png) |
-| **Shell Sort**<br>![Shell Sort](img/algo-shell-sort.png) | **Merge Sort**<br>![Merge Sort](img/algo-merge-sort.png) |
-| **Quick Sort**<br>![Quick Sort](img/algo-quick-sort.png) | **Cocktail Shaker Sort**<br>![Cocktail Shaker Sort](img/algo-cocktail-shaker-sort.png) |
-| **Comb Sort**<br>![Comb Sort](img/algo-comb-sort.png) | **Counting Sort**<br>![Counting Sort](img/algo-counting-sort.png) |
-| **Radix Sort (LSD)**<br>![Radix Sort LSD](img/algo-radix-sort-lsd.png) | **Bucket Sort**<br>![Bucket Sort](img/algo-bucket-sort.png) |
-| **Timsort Trace**<br>![Timsort Trace](img/algo-timsort-trace.png) | |
+| **Bubble Sort** — O(n²) adjacent swaps<br>![Bubble Sort](img/algo-bubble-sort.png) | **Quick Sort** — median-of-three pivots<br>![Quick Sort](img/algo-quick-sort.png) |
+| **Merge Sort** — bottom-up merges<br>![Merge Sort](img/algo-merge-sort.png) | **Radix Sort (LSD)** — non-comparison digit passes<br>![Radix Sort LSD](img/algo-radix-sort-lsd.png) |
 
 
 ## Feature Highlights

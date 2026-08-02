@@ -53,14 +53,26 @@ _LAUNCHER_SIZE = (1000, 700)
 # window at step 0 is a screenshot of nothing happening.
 _STILL_PROGRESS = 0.45
 
-# The montage in demo.mp4 / demo.gif, in order.
-_VIDEO_ALGOS = ("Bubble Sort", "Quick Sort", "Merge Sort", "Heap Sort")
+# One still per algorithm made the README a wall of near-identical screenshots,
+# so the grid shows a representative spread instead: two O(n^2) comparison sorts,
+# a divide-and-conquer, and a non-comparison sort.
+_STILL_ALGOS = ("Bubble Sort", "Quick Sort", "Merge Sort", "Radix Sort LSD")
+
+# The montage in demo.mp4 / demo.gif: two single-view sorts, then compare mode.
+_VIDEO_ALGOS = ("Bubble Sort", "Quick Sort")
 _VIDEO_FPS = 30
-_VIDEO_MAX_FRAMES_PER_ALGO = 260
-# 760px @ 12fps keeps the committed GIF near 4MB. GitHub renders a GIF inline in
-# a README but not an .mp4, so both are produced from the same frames.
-_GIF_WIDTH = 760
-_GIF_FPS = 12
+_VIDEO_MAX_FRAMES_PER_ALGO = 200
+_VIDEO_COMPARE_FRAMES = 220
+
+# GIF quality. A 256-colour GIF is unkind to small UI text, and the previous
+# 760px downscale from a 1280px window was what made the demo look soft. A
+# shorter montage buys back the bytes to hold 1100px, and sierra2_4a keeps
+# gradients clean without the mushy edges bayer dithering gave the bar labels.
+# GitHub renders a GIF inline in a README but not an .mp4, so both are produced
+# from the same frames; the .mp4 stays at full window resolution.
+_GIF_WIDTH = 1100
+_GIF_FPS = 14
+_GIF_DITHER = "sierra2_4a"
 
 _failures: list[str] = []
 
@@ -144,7 +156,11 @@ def _capture_stills(app: QApplication, out_dir: Path) -> None:
     suite.show()
     _settle(app)
 
-    for key in sorted(INFO):
+    for key in _STILL_ALGOS:
+        if key not in INFO:
+            _failures.append(f"algo-{_slug(key)}: not registered")
+            print(f"FAILED algo-{_slug(key)}: not registered")
+            continue
         try:
             suite.select_algorithm(key)
             _settle(app)
@@ -203,6 +219,50 @@ def _capture_stills(app: QApplication, out_dir: Path) -> None:
         print(f"FAILED compare-view: {exc!r}")
 
 
+def _capture_compare_segment(app: QApplication, frame_dir: Path, index: int) -> int:
+    """Append a compare-mode segment to the montage and return the next index.
+
+    Rendered at _SUITE_SIZE rather than _COMPARE_SIZE on purpose: every frame fed
+    to ffmpeg's image2 demuxer has to share one resolution, and the single-view
+    segments already fixed it.
+    """
+    from app.ui_compare.window import CompareWindow
+
+    try:
+        compare = CompareWindow(on_home=lambda: None)
+        compare.resize(*_SUITE_SIZE)
+        compare.show()
+        _settle(app)
+        view = compare._view  # noqa: SLF001 - see _capture_stills
+        view.prepare_dataset(_dataset())
+        _settle(app)
+
+        for _ in range(_VIDEO_FPS // 2):  # opening hold
+            _grab(compare, frame_dir / f"f{index:06d}.png")
+            index += 1
+
+        emitted = 0
+        while emitted < _VIDEO_COMPARE_FRAMES:
+            # CompareController.step_forward returns None, so unlike the single
+            # view there is no completion signal to break on; the frame budget is
+            # sized well under the shortest run at _ARRAY_N.
+            view.controller.step_forward()
+            app.processEvents()
+            _grab(compare, frame_dir / f"f{index:06d}.png")
+            index += 1
+            emitted += 1
+
+        for _ in range(_VIDEO_FPS):  # closing hold
+            _grab(compare, frame_dir / f"f{index:06d}.png")
+            index += 1
+        print(f"captured compare mode: {emitted} frames")
+        compare.hide()
+    except Exception as exc:
+        _failures.append(f"video/compare: {exc!r}")
+        print(f"FAILED video/compare: {exc!r}")
+    return index
+
+
 def _capture_video(app: QApplication, out_dir: Path) -> None:
     from app.ui_single.window import SuiteWindow
 
@@ -253,6 +313,9 @@ def _capture_video(app: QApplication, out_dir: Path) -> None:
             else:
                 print(f"captured {key}: {emitted} sort frames")
 
+        suite.hide()
+        index = _capture_compare_segment(app, frame_dir, index)
+
         if index == 0:
             _failures.append("video: no frames captured")
             print("FAILED video: no frames captured")
@@ -267,7 +330,9 @@ def _capture_video(app: QApplication, out_dir: Path) -> None:
                 # yuv420p + even dimensions = the combination QuickTime and
                 # every browser will actually play.
                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
-                "-c:v", "libx264", "-preset", "slow", "-crf", "20",
+                # crf 16 keeps the bar labels and sidebar text crisp; the default
+                # 23 smeared them, and this is UI footage, not camera noise.
+                "-c:v", "libx264", "-preset", "slow", "-crf", "16",
                 "-movflags", "+faststart",
                 str(mp4),
             ],
@@ -287,7 +352,7 @@ def _capture_video(app: QApplication, out_dir: Path) -> None:
         gif = out_dir / "demo.gif"
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4), "-i", str(palette),
-             "-lavfi", f"{vf}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=4", str(gif)],
+             "-lavfi", f"{vf}[x];[x][1:v]paletteuse=dither={_GIF_DITHER}", str(gif)],
             check=True,
         )
         print(f"saved demo.gif ({gif.stat().st_size // 1024} KB)")
