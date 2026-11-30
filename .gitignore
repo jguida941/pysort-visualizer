@@ -33,7 +33,10 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Documentation drafts (not for commit)
-# Files stay on disk; they are simply not versioned.
-docs/
+# Publish reader guides and keep local documentation drafts ignored.
+/docs/*
+!/docs/usage.md
+!/docs/algorithms.md
+!/docs/gallery.md
+!/docs/development.md
 3D_VISUALIZATION_ROADMAP.md
