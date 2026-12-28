@@ -4,13 +4,11 @@ Watch how 13 sorting algorithms rearrange the same numbers. This PyQt6 desktop a
 
 ## Demo
 
-Watch Bubble Sort swap neighbors, then Quick Sort partition the same 16 values around a pivot. The demo ends with two algorithms running side by side.
+Bubble Sort and Quick Sort each sort the same 16 values. The final comparison shows Bubble Sort on the left and Selection Sort on the right.
 
 <p align="center">
-  <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Animated demo of Bubble Sort, Quick Sort, and side-by-side playback"></a>
+  <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Bubble Sort, then Quick Sort, followed by Bubble Sort and Selection Sort side by side"></a>
 </p>
-
-[Watch the full-resolution video (MP4, 21.5 seconds)](img/demo.mp4) · [Watch Bubble Sort alone (MP4, 8 seconds)](img/pysort-visualizer.mp4)
 
 **Time** shows playback progress. At 30 steps per second, Bubble Sort takes 199 steps and displays 6.63 seconds. Use **Benchmark** to measure execution time.
 
@@ -35,9 +33,9 @@ On Windows, use `py -3 scripts/run.py` for the last command. The launcher create
 
 ## Documentation
 
-- [User guide](docs/usage.md) — datasets, playback controls, exports, and benchmarks.
-- [Algorithm catalog](docs/algorithms.md) — what to watch for in each sort, with stability and complexity at a glance.
-- [Architecture](ARCHITECTURE.md) — how a sorting step becomes a frame and how replay works.
-- [Development](docs/development.md) — environment setup, tests, and offline metrics.
+- [User guide](docs/usage.md) covers datasets, playback controls, exports, and benchmarks.
+- [Algorithm catalog](docs/algorithms.md) explains what to watch for in each sort and summarizes stability and complexity.
+- [Architecture](ARCHITECTURE.md) explains how a sorting step becomes a frame and how replay works.
+- [Development](docs/development.md) covers environment setup, tests, and offline metrics.
 
 [Educator Non-Commercial License](LICENSE.txt)
