@@ -1,6 +1,6 @@
 # PySort Visualizer
 
-PySort is an educational desktop app built with Python and PyQt6 that lets you explore how sorting algorithms work.
+PySort is an educational desktop app built with Python and PyQt6 that helps you visualize how sorting algorithms work.
 
 Step through an algorithm, pause to inspect a swap, or rewind to see how the values change. Compare two algorithms side by side to see which runs faster on the same input.
 
@@ -10,7 +10,7 @@ Step through an algorithm, pause to inspect a swap, or rewind to see how the val
   <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Bubble Sort, then Quick Sort, followed by Bubble Sort and Selection Sort side by side"></a>
 </p>
 
-See how long each sort takes and how many comparisons, swaps, and writes it makes. Select **Benchmark** to export the results as a CSV.
+Track execution time, comparisons, swaps, and writes for each algorithm. Select **Benchmark** to export the results to a CSV file.
 
 ## Run locally
 
@@ -31,7 +31,7 @@ The first time you start PySort, the launcher creates a virtual environment and 
 | Single Visualizer | Compare Mode |
 | :---: | :---: |
 | [<img src="img/single-view.png" width="400" alt="Bubble Sort with highlighted bars, a timeline, and algorithm notes">](img/single-view.png) | [<img src="img/compare-view.png" width="400" alt="Bubble Sort and Selection Sort with separate operation counters">](img/compare-view.png) |
-| Use the timeline to revisit a step and read the algorithm notes. | Track comparisons and swaps for both algorithms as they run. |
+| Step through a sorting algorithm and learn how it works. | Run two algorithms on the same input and compare their performance. |
 
 [Browse the screenshot gallery](docs/gallery.md)
 
