@@ -46,7 +46,6 @@ import json
 import logging
 import os
 import sys
-import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, fields
@@ -57,7 +56,7 @@ from typing import Any, get_type_hints
 
 from PIL import Image
 from PIL.ImageQt import fromqimage
-from PyQt6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer
+from PyQt6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer, pyqtSlot
 from PyQt6.QtGui import (
     QAction,
     QBrush,
@@ -103,8 +102,11 @@ from PyQt6.QtWidgets import (
 )
 
 from app.algos.registry import INFO, REGISTRY, AlgoInfo
+from app.core.benchmark import BENCHMARK_COLUMNS as CSV_COLUMNS
+from app.core.benchmark import Measurement
 from app.core.step import Step
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_preset, get_presets
+from app.ui_shared.benchmark import submit
 from app.ui_shared.design_system import MIDNIGHT, PAPER, Theme, theme_for_settings
 from app.ui_shared.pane import Pane
 
@@ -561,8 +563,6 @@ class VisualizationCanvas(QWidget):
                 preset_line = f"Preset: {preset_display} | Seed={seed_value}"
             else:
                 preset_line = f"Preset: {preset_display}"
-            logical_elapsed = metrics.get("elapsed_s", 0.0)
-            wall_elapsed = metrics.get("wall_elapsed_s", logical_elapsed)
             hud_lines = [
                 f"Algo: {metrics.get('algo','')}",
                 preset_line,
@@ -572,11 +572,7 @@ class VisualizationCanvas(QWidget):
                     f"| Swaps={metrics.get('swaps', 0)} "
                     f"| Writes={metrics.get('writes', 0)}"
                 ),
-                (
-                    f"Steps={metrics.get('step_idx', 0)}/{metrics.get('total_steps','?')} "
-                    f"| Time={logical_elapsed:.2f}s"
-                    + (f" (wall {wall_elapsed:.2f}s)" if wall_elapsed else "")
-                ),
+                f"Steps={metrics.get('step_idx', 0)}/{metrics.get('total_steps','?')}",
             ]
 
             fm = painter.fontMetrics()
@@ -616,23 +612,7 @@ class AlgorithmVisualizerBase(QWidget):
     - Robust UI state machine
     """
 
-    BENCHMARK_COLUMNS: list[str] = [
-        "algo",
-        "context",
-        "run",
-        "preset",
-        "seed",
-        "n",
-        "steps",
-        "comparisons",
-        "swaps",
-        "writes",
-        "duration_cpu_ms",
-        "duration_visual_ms",
-        "duration_wall_ms",
-        "sorted",
-        "error",
-    ]
+    BENCHMARK_COLUMNS = CSV_COLUMNS.copy()
 
     title: str = "Algorithm"
     STEP_LIST_SAMPLE_RATE: int = 5
@@ -743,10 +723,9 @@ class AlgorithmVisualizerBase(QWidget):
             on_finished=self._start_finish_animation,
         )
         self.transport = _VisualizerTransport(self)
-        # Refresh the stat chips AFTER the player has recorded logical time for
+        # Refresh both views AFTER the player has recorded logical time for
         # a step/seek — rendering only at the step-apply sites reads a clock
-        # that is one step behind (Wave-3 review finding #3). No-op in compare
-        # mode (chips are single-mode chrome).
+        # that is one step behind.
         self.pane.logical_elapsed_updated.connect(self._on_logical_elapsed_for_chips)
 
         self._build_ui()
@@ -1001,12 +980,16 @@ class AlgorithmVisualizerBase(QWidget):
         self.chip_steps.setObjectName("chipSteps")
         self.chip_time = QLabel()
         self.chip_time.setObjectName("chipTime")
+        self.chip_cpu = QLabel()
+        self.chip_cpu.setObjectName("chipCpu")
+        self.chip_time.setToolTip("Animation position at the selected playback speed")
         self._stat_chip_specs = [
             (self.chip_comparisons, "Comparisons"),
             (self.chip_swaps, "Swaps"),
             (self.chip_writes, "Writes"),
             (self.chip_steps, "Steps"),
-            (self.chip_time, "Time"),
+            (self.chip_time, "Playback"),
+            (self.chip_cpu, "Sort CPU"),
         ]
         for chip, _caption in self._stat_chip_specs:
             chips_layout.addWidget(chip)
@@ -1143,12 +1126,14 @@ class AlgorithmVisualizerBase(QWidget):
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
 
-        # Toolbar / dataset / scrub / stat chips are single-mode chrome; hide
-        # them when embedded controls-off (compare mode uses the HUD instead).
+        # Compare Mode supplies its own controls and uses the HUD for counts.
         self.toolbar.setVisible(self._show_controls)
         self.data_row.setVisible(self._show_controls)
         self.scrub_container.setVisible(self._show_controls)
-        self.stat_chips.setVisible(self._show_controls)
+        # Both timers stay visible even when Details hides the comparison HUD.
+        if not self._show_controls:
+            for chip, _ in self._stat_chip_specs:
+                chip.setVisible(chip in (self.chip_time, self.chip_cpu))
         # Compare panes carry the HUD instead; the legend chips row rendered as
         # cramped boxed cells inside compare's pane chrome (user report) —
         # single-mode chrome until Wave 4 restyles compare properly.
@@ -1343,8 +1328,12 @@ class AlgorithmVisualizerBase(QWidget):
             "Swaps": str(metrics.get("swaps", 0)),
             "Writes": str(metrics.get("writes", 0)),
             "Steps": f"{metrics.get('step_idx', 0)}/{total}",
-            "Time": f"{metrics.get('elapsed_s', 0.0):.2f}s",
+            "Sort CPU": metrics["cpu_display"],
+            "Playback": f"{metrics.get('elapsed_s', 0.0):.2f}s",
         }
+        self.chip_cpu.setToolTip(metrics["cpu_error"] or (
+            "Median CPU time of seven runs including step generation, excluding animation"
+        ))
         for chip, caption in self._stat_chip_specs:
             chip.setText(
                 f'<span style="color:{theme.text_secondary};font-size:11px;">{caption}</span>'
@@ -1807,6 +1796,9 @@ class AlgorithmVisualizerBase(QWidget):
         # Otherwise use the current step count
         total_steps = self._external_total_steps if self._total_steps_known else len(self._steps)
 
+        snapshot = self._benchmark_last_snapshot
+        result = snapshot.get("measurement") if snapshot else None
+        cpu = result.display() if result else ("Measuring…" if snapshot else "Pending")
         return {
             "array": self._array,
             "highlights": self._highlights,
@@ -1820,6 +1812,8 @@ class AlgorithmVisualizerBase(QWidget):
                 "step_idx": self._step_idx,
                 "total_steps": total_steps,
                 "elapsed_s": self.pane.logical_seconds(),
+                "cpu_display": cpu,
+                "cpu_error": result.error if result else "",
                 "wall_elapsed_s": self.pane.elapsed_seconds(),
                 "preset": self._current_preset,
                 "seed": self._current_seed,
@@ -1858,8 +1852,7 @@ class AlgorithmVisualizerBase(QWidget):
         self._step_idx = 0
         self.lst_steps.clear()
         self._append_checkpoint(0)  # checkpoint at step 0
-        if persist:
-            self._benchmark_last_snapshot = None
+        self._benchmark_last_snapshot = None
         self._benchmark_pending_run = None
         self.canvas.update()
         self._update_ui_state("idle")
@@ -2050,7 +2043,7 @@ class AlgorithmVisualizerBase(QWidget):
         try:
             rows = self._collect_benchmark_rows()
             if not rows:
-                self._warn("Nothing to benchmark yet.")
+                self._warn("Finish the sort and wait for the CPU measurement before exporting.")
                 return
 
             options = QFileDialog.Option.DontUseNativeDialog
@@ -2191,23 +2184,11 @@ class AlgorithmVisualizerBase(QWidget):
         if not snapshot:
             return None
 
-        dataset = list(snapshot.get("dataset", []))
-        if not dataset:
+        result = snapshot.get("measurement")
+        if result is None:
             return None
-
-        expected = sorted(dataset)
-        metrics = self._measure_algorithm(self.algo_func, list(dataset), expected)
-
-        steps_snapshot = snapshot.get("steps", 0)
-        if metrics.get("steps") not in (None, steps_snapshot):
-            LOGGER.warning(
-                "Benchmark mismatch for %s: snapshot steps=%s, cpu steps=%s",
-                self.title,
-                steps_snapshot,
-                metrics.get("steps"),
-            )
-
-        cpu_ms = metrics.get("duration_s", 0.0) * 1000
+        dataset = snapshot["dataset"]
+        cpu_ms = "" if result.median_ns is None else f"{result.median_ns / 1_000_000:.6f}"
         logical_ms = snapshot.get("logical_seconds", 0.0) * 1000
         wall_ms = snapshot.get("wall_seconds", 0.0) * 1000
 
@@ -2219,49 +2200,27 @@ class AlgorithmVisualizerBase(QWidget):
             snapshot.get("preset", "custom"),
             "" if seed_value is None else seed_value,
             len(dataset),
-            steps_snapshot,
+            snapshot["steps"],
             snapshot.get("comparisons", 0),
             snapshot.get("swaps", 0),
             snapshot.get("writes", 0),
-            f"{cpu_ms:.3f}",
+            cpu_ms,
             f"{logical_ms:.3f}",
             f"{wall_ms:.3f}",
-            int(bool(snapshot.get("sorted", False))),
-            snapshot.get("error", ""),
+            int(result.median_ns is not None),
+            result.error,
+            int(snapshot["sorted"]),
+            result.trials,
         ]
         return row
 
-    @staticmethod
-    def _measure_algorithm(
-        algo: AlgorithmFunc, dataset: list[int], expected: list[int]
-    ) -> dict[str, Any]:
-        comparisons = 0
-        swaps = 0
-        writes = 0
-        steps = 0
-        start = time.perf_counter()
-        error: str | None = None
-        try:
-            for step in algo(dataset):
-                steps += 1
-                if step.op in {"compare", "merge_compare"}:
-                    comparisons += 1
-                elif step.op == "swap":
-                    swaps += 1
-                elif step.op in {"set", "shift", "write"}:
-                    writes += 1
-        except Exception as exc:  # pragma: no cover - surfaced in benchmark CSV
-            error = str(exc)
-        duration = time.perf_counter() - start
-        return {
-            "steps": steps,
-            "comparisons": comparisons,
-            "swaps": swaps,
-            "writes": writes,
-            "duration_s": duration,
-            "sorted": dataset == expected,
-            "error": error or "",
-        }
+    @pyqtSlot(int, object)
+    def _receive_measurement(self, run: int, result: Measurement) -> None:
+        snapshot = self._benchmark_last_snapshot
+        if snapshot is None or snapshot["run"] != run:
+            return  # Reset, replacement input, or a newer run owns the display.
+        snapshot["measurement"] = result
+        self._render_chips()
 
     # ---------- animation tick
 
@@ -2328,9 +2287,11 @@ class AlgorithmVisualizerBase(QWidget):
             "logical_seconds": logical_seconds,
             "wall_seconds": wall_seconds,
             "sorted": sorted_flag,
-            "error": "",
+            "measurement": None,
         }
         self._benchmark_pending_run = None
+        submit(self._benchmark_last_snapshot, self.algo_func, self._receive_measurement)
+        self._render_chips()
 
     def _start_finish_animation(self) -> None:
         self.txt_log.append(

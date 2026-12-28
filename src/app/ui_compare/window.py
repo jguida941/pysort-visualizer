@@ -109,6 +109,9 @@ class CompareView(QWidget):
 
         self._build_ui(algo_names)
         self._restore_settings()
+        # Restoring a preset or seed is not a user edit. Do not replace a
+        # freshly started run or open a delayed dialog from a previous view.
+        self._input_debounce_timer.stop()
         self._apply_theme_to_panes("dark")
 
     # ------------------------------------------------------------------ side setup --
@@ -191,7 +194,6 @@ class CompareView(QWidget):
         state.transport = viz.transport
 
         pane.stepped.connect(lambda idx, st=state: self._on_pane_step(st, idx))
-        pane.elapsed_updated.connect(lambda secs, st=state: self._on_pane_elapsed(st, secs))
         pane.finished.connect(lambda st=state: self._on_pane_finished(st))
 
         details_btn.toggled.connect(lambda checked, st=state: self._on_toggle_details(st, checked))
@@ -618,28 +620,9 @@ class CompareView(QWidget):
             total_txt = str(total) if total else "?"
             state.step_label.setText(f"Step {index}/{total_txt}")
 
-    def _on_pane_elapsed(self, state: _SideState, seconds: float) -> None:
-        if state.elapsed_label is None or state.pane is None:
-            return
-        visual_time = state.pane.elapsed_seconds()  # Wall clock time
-        logical_time = state.pane.logical_seconds()  # Algorithm logical time
-        caps = state.transport.capabilities() if state.transport is not None else {}
-        if caps.get("true_total", True):
-            state.elapsed_label.setText(f"Visual {visual_time:.2f}s · True {logical_time:.2f}s")
-        else:
-            state.elapsed_label.setText(f"Visual {visual_time:.2f}s · True ??.??s (estimating)")
-
     def _on_pane_finished(self, state: _SideState) -> None:
         if state.pane is not None and state.transport is not None:
             state.transport.set_capability("true_total", state.visualizer.total_steps_known())
-        if state.elapsed_label is not None and state.pane is not None:
-            visual_time = state.pane.elapsed_seconds()  # Wall clock time
-            logical_time = state.pane.logical_seconds()  # Algorithm logical time
-            caps = state.transport.capabilities() if state.transport is not None else {}
-            suffix = "" if caps.get("true_total", True) else " (estimate)"
-            state.elapsed_label.setText(
-                f"Visual {visual_time:.2f}s · True {logical_time:.2f}s (Finished{suffix})"
-            )
         self._post_toast(f"{state.name} finished.")
 
     def _post_toast(self, message: str) -> None:
@@ -729,7 +712,6 @@ class CompareView(QWidget):
         state.pane = pane
         state.transport = viz.transport
         pane.stepped.connect(lambda idx, st=state: self._on_pane_step(st, idx))
-        pane.elapsed_updated.connect(lambda secs, st=state: self._on_pane_elapsed(st, secs))
         pane.finished.connect(lambda st=state: self._on_pane_finished(st))
         if state.transport is not None:
             state.transport.set_capability("true_total", False)
@@ -845,8 +827,6 @@ class CompareView(QWidget):
                 state.visualizer.set_show_values(self.show_values_check.isChecked())
             if state.step_label is not None:
                 state.step_label.setText("Step 0/?")
-            if state.elapsed_label is not None:
-                state.elapsed_label.setText("Visual 0.00s · True 0.00s")
         self._update_status()
         self._update_transport_capabilities()
         self._dataset_ready = True
@@ -948,7 +928,7 @@ class CompareView(QWidget):
                 state.visualizer.set_show_values(checked)
 
     def _collect_benchmark_row(self, state: _SideState, context: str) -> list | None:
-        if state.visualizer is None:
+        if state.visualizer is None or not self._dataset_ready:
             return None
         return state.visualizer.get_last_run_benchmark_row(context=context)
 
@@ -966,7 +946,7 @@ class CompareView(QWidget):
             QMessageBox.warning(
                 self,
                 "Compare Benchmark",
-                f"Finish the current run on {details} before benchmarking.",
+                f"Wait for sorting and CPU measurements to finish on {details}.",
             )
             return
 

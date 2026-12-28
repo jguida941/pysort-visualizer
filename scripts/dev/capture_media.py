@@ -119,6 +119,15 @@ def _advance(viz: object) -> None:
 
 
 def _verify_result(viz: object) -> None:
+    for _ in range(200):
+        row = viz.get_last_run_benchmark_row()
+        if row is not None:
+            if not dict(zip(viz.benchmark_header(), row, strict=True))["sorted"]:
+                raise RuntimeError("timed sort failed")
+            break
+        QTest.qWait(10)
+    else:
+        raise RuntimeError("timed sort did not finish")
     if viz.player_step_index() != viz.total_steps() or viz._array != sorted(_dataset()):
         raise RuntimeError("incomplete or incorrect sort")
 

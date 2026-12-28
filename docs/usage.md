@@ -28,6 +28,24 @@ In Single Visualizer, use **Export** to choose a format.
 | PNG | A still image of the current canvas. |
 | GIF | A looping animation sampled from the recorded steps. Play to the end first for a complete run. |
 
-After a run finishes, **Benchmark** saves a CSV with operation counts, timing, and a sorted-result check. Single Visualizer saves the last completed run. Compare Mode requires both panes to finish and writes one row per side. The timing columns distinguish a separate timed execution of the algorithm from logical playback time and elapsed wall time. For a multi-seed comparison, use the [offline metrics tool](development.md#verify-metrics).
+## Read the timers
+
+**Playback** tracks your position in the animation. At 30 steps per second, 90 steps take 3 seconds of playback. Changing the speed changes how long you watch.
+
+**Sort CPU** appears after the sort finishes. PySort runs the algorithm once to warm up, then takes the median CPU time of seven runs on fresh copies of the original input. The clock includes generating and consuming the steps. It excludes copying the input, checking the result, drawing the bars and waiting between frames. Measurements can vary between runs, especially for small inputs.
+
+Compare Mode uses the same input for both algorithms and measures each separately. The two panes can finish at different times. Once both measurements are ready, **Benchmark** saves one CSV row per pane. Single Visualizer saves one row. Exporting reuses the displayed measurement at higher precision.
+
+| CSV field | Meaning |
+| --- | --- |
+| `duration_cpu_ms` | Median CPU time in milliseconds. The display uses microseconds for short runs. |
+| `duration_visual_ms` | Playback position at completion, in milliseconds. |
+| `duration_wall_ms` | Elapsed playback time in milliseconds, excluding pauses. |
+| `playback_sorted` | Whether the displayed array matched the sorted input at completion. |
+| `sorted`, `error`, `cpu_trials` | Whether all benchmark checks passed, the first failure if any, and the number of successful timed trials. |
+
+If the warmup or any trial raises an exception, produces the wrong values or differs from the recorded step count, **Sort CPU** shows **Failed**. The CSV leaves the CPU duration blank and records the error. Resetting or changing the algorithm clears the previous measurement.
+
+For operation counts across multiple seeds, use the [offline metrics tool](development.md#verify-metrics). It leaves timing fields blank.
 
 To [report a bug](https://github.com/jguida941/pysort-visualizer/issues), include the workspace, algorithm, preset and seed or custom input, and the step where the result changed. Attach a trace if available.

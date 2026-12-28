@@ -19,29 +19,10 @@ import random
 from pathlib import Path
 
 from app.algos.registry import REGISTRY, load_all_algorithms
+from app.core.benchmark import BENCHMARK_COLUMNS
 from app.core.metrics import count_inversions, measure_algorithm
 from app.core.step import Step
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_presets
-
-# Mirror the benchmark header so CSV output aligns with the UI export.
-BENCHMARK_COLUMNS = [
-    "algo",
-    "context",
-    "run",
-    "preset",
-    "seed",
-    "n",
-    "steps",
-    "comparisons",
-    "swaps",
-    "writes",
-    "duration_cpu_ms",
-    "duration_visual_ms",
-    "duration_wall_ms",
-    "sorted",
-    "error",
-]
-
 
 def run_verification(
     preset: str,
@@ -86,9 +67,9 @@ def run_verification(
                     "steps": metrics["total"],
                     "comparisons": metrics["comparisons"],
                     "swaps": metrics["swaps"],
-                    "duration_cpu_ms": 0.0,  # Not measured here
-                    "duration_visual_ms": 0.0,
-                    "duration_wall_ms": 0.0,
+                    "duration_cpu_ms": "",  # This tool only counts operations.
+                    "duration_visual_ms": "",
+                    "duration_wall_ms": "",
                     "sorted": int(working == expected),
                     "error": error or "",
                     "duplicates": duplicates,

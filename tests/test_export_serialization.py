@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QApplication
 
 from app.algos.registry import INFO, REGISTRY, load_all_algorithms
 from app.core.base import AlgorithmVisualizerBase, VizConfig
+from app.core.benchmark import Measurement
 from app.core.replay import apply_step_sequence
 from app.core.step import Step
 
@@ -89,7 +90,7 @@ def test_benchmark_dataset_returns_entries(
         "logical_seconds": 0.0,
         "wall_seconds": 0.0,
         "sorted": True,
-        "error": "",
+        "measurement": Measurement(125000, 7),
     }
 
     rows = visualizer._collect_benchmark_rows()
