@@ -6,7 +6,7 @@ Step through each algorithm, pause to inspect a swap, rewind to revisit a step, 
 
 ## Demo
 
-Watch how different algorithms sort the same set of numbers.
+Watch how sorting algorithms work step by step, or compare two side by side to see which sorts the same set of numbers faster.
 
 <p align="center">
   <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Bubble Sort, then Quick Sort, followed by Bubble Sort and Selection Sort side by side"></a>
