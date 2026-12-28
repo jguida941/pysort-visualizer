@@ -723,10 +723,6 @@ class AlgorithmVisualizerBase(QWidget):
             on_finished=self._start_finish_animation,
         )
         self.transport = _VisualizerTransport(self)
-        # Refresh both views AFTER the player has recorded logical time for
-        # a step/seek — rendering only at the step-apply sites reads a clock
-        # that is one step behind.
-        self.pane.logical_elapsed_updated.connect(self._on_logical_elapsed_for_chips)
 
         self._build_ui()
         self._rebind()
@@ -978,18 +974,14 @@ class AlgorithmVisualizerBase(QWidget):
         self.chip_writes.setObjectName("chipWrites")
         self.chip_steps = QLabel()
         self.chip_steps.setObjectName("chipSteps")
-        self.chip_time = QLabel()
-        self.chip_time.setObjectName("chipTime")
         self.chip_cpu = QLabel()
         self.chip_cpu.setObjectName("chipCpu")
-        self.chip_time.setToolTip("Animation position at the selected playback speed")
         self._stat_chip_specs = [
             (self.chip_comparisons, "Comparisons"),
             (self.chip_swaps, "Swaps"),
             (self.chip_writes, "Writes"),
             (self.chip_steps, "Steps"),
-            (self.chip_time, "Playback"),
-            (self.chip_cpu, "Sort CPU"),
+            (self.chip_cpu, "Execution Time"),
         ]
         for chip, _caption in self._stat_chip_specs:
             chips_layout.addWidget(chip)
@@ -1130,10 +1122,10 @@ class AlgorithmVisualizerBase(QWidget):
         self.toolbar.setVisible(self._show_controls)
         self.data_row.setVisible(self._show_controls)
         self.scrub_container.setVisible(self._show_controls)
-        # Both timers stay visible even when Details hides the comparison HUD.
+        # Execution time stays visible even when Details hides the comparison HUD.
         if not self._show_controls:
             for chip, _ in self._stat_chip_specs:
-                chip.setVisible(chip in (self.chip_time, self.chip_cpu))
+                chip.setVisible(chip is self.chip_cpu)
         # Compare panes carry the HUD instead; the legend chips row rendered as
         # cramped boxed cells inside compare's pane chrome (user report) —
         # single-mode chrome until Wave 4 restyles compare properly.
@@ -1313,9 +1305,6 @@ class AlgorithmVisualizerBase(QWidget):
         except Exception as exc:
             self._error(str(exc))
 
-    def _on_logical_elapsed_for_chips(self, _seconds: float) -> None:
-        self._render_chips()
-
     def _render_chips(self) -> None:
         """Refresh the stat chips from the SAME state dict as the canvas HUD."""
         if getattr(self, "chip_comparisons", None) is None:
@@ -1328,11 +1317,10 @@ class AlgorithmVisualizerBase(QWidget):
             "Swaps": str(metrics.get("swaps", 0)),
             "Writes": str(metrics.get("writes", 0)),
             "Steps": f"{metrics.get('step_idx', 0)}/{total}",
-            "Sort CPU": metrics["cpu_display"],
-            "Playback": f"{metrics.get('elapsed_s', 0.0):.2f}s",
+            "Execution Time": metrics["cpu_display"],
         }
         self.chip_cpu.setToolTip(metrics["cpu_error"] or (
-            "Median CPU time of seven runs including step generation, excluding animation"
+            "Median CPU time across seven runs, including step generation and excluding animation."
         ))
         for chip, caption in self._stat_chip_specs:
             chip.setText(
@@ -1811,10 +1799,8 @@ class AlgorithmVisualizerBase(QWidget):
                 "fps": self.sld_fps.value(),
                 "step_idx": self._step_idx,
                 "total_steps": total_steps,
-                "elapsed_s": self.pane.logical_seconds(),
                 "cpu_display": cpu,
                 "cpu_error": result.error if result else "",
-                "wall_elapsed_s": self.pane.elapsed_seconds(),
                 "preset": self._current_preset,
                 "seed": self._current_seed,
             },

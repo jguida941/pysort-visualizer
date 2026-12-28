@@ -28,11 +28,9 @@ In Single Visualizer, use **Export** to choose a format.
 | PNG | A still image of the current canvas. |
 | GIF | A looping animation sampled from the recorded steps. Play to the end first for a complete run. |
 
-## Read the timers
+## Execution time and benchmarks
 
-**Playback** tracks your position in the animation. At 30 steps per second, 90 steps take 3 seconds of playback. Changing the speed changes how long you watch.
-
-**Sort CPU** appears after the sort finishes. PySort runs the algorithm once to warm up, then takes the median CPU time of seven runs on fresh copies of the original input. The clock includes generating and consuming the steps. It excludes copying the input, checking the result, drawing the bars and waiting between frames. Measurements can vary between runs, especially for small inputs.
+**Execution Time** appears after the sort finishes. PySort runs the algorithm once to warm up, then takes the median CPU time of seven runs on fresh copies of the original input. The clock includes generating and consuming the steps. It excludes copying the input, checking the result, drawing the bars and waiting between frames. Measurements can vary between runs, especially for small inputs.
 
 Compare Mode uses the same input for both algorithms and measures each separately. The two panes can finish at different times. Once both measurements are ready, **Benchmark** saves one CSV row per pane. Single Visualizer saves one row. Exporting reuses the displayed measurement at higher precision.
 
@@ -44,7 +42,7 @@ Compare Mode uses the same input for both algorithms and measures each separatel
 | `playback_sorted` | Whether the displayed array matched the sorted input at completion. |
 | `sorted`, `error`, `cpu_trials` | Whether all benchmark checks passed, the first failure if any, and the number of successful timed trials. |
 
-If the warmup or any trial raises an exception, produces the wrong values or differs from the recorded step count, **Sort CPU** shows **Failed**. The CSV leaves the CPU duration blank and records the error. Resetting or changing the algorithm clears the previous measurement.
+If the warmup or any trial raises an exception, produces the wrong values or differs from the recorded step count, **Execution Time** shows **Failed**. The CSV leaves the CPU duration blank and records the error. Resetting or changing the algorithm clears the previous measurement.
 
 For operation counts across multiple seeds, use the [offline metrics tool](development.md#verify-metrics). It leaves timing fields blank.
 

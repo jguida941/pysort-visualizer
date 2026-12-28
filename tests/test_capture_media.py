@@ -24,7 +24,7 @@ def test_recording_tracks_playback_through_last_frame(qapp, monkeypatch, tmp_pat
         capture._advance(viz)
         seconds = step / capture._VIDEO_FPS
         assert isclose(viz.pane.logical_seconds(), seconds)
-        assert f"{seconds:.2f}s" in viz.chip_time.text()
+        assert f"{step}/{total}" in viz.chip_steps.text()
         assert (viz.sld_scrub.value(), viz.sld_scrub.maximum()) == (step, total)
         assert viz.lbl_scrub.text() == f"Step: {step}/{total}"
     assert viz._array == sorted(capture._dataset())

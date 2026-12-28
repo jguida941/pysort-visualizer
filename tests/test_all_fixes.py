@@ -32,13 +32,9 @@ def test_all_fixes():
 
     # Test 2: Check timing display
     print("\n✓ Test 2: Timing display")
-    left_state = window._view._left
-    right_state = window._view._right
-
-    if left_state.elapsed_label:
-        print(f"  - Left pane timing: {left_state.elapsed_label.text()}")
-    if right_state.elapsed_label:
-        print(f"  - Right pane timing: {right_state.elapsed_label.text()}")
+    for state in (window._view._left, window._view._right):
+        chip = state.visualizer.chip_cpu
+        assert chip.isVisible() and "Execution Time" in chip.text()
 
     # Test 3: Verify bars turn green on completion
     print("\n✓ Test 3: Completion animation")
@@ -58,7 +54,7 @@ def test_all_fixes():
     print("[ ] R key resets focused pane")
     print("[ ] Bars turn green when completing via arrows")
     print("[ ] Numbers remain visible above bars during stepping")
-    print("[ ] Visual and True time show different values")
+    print("[ ] Execution Time appears for each completed sort")
     print("=" * 60)
 
     # Keep window open for testing

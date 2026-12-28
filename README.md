@@ -12,7 +12,7 @@ Watch how different algorithms sort the same set of numbers.
   <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Bubble Sort, then Quick Sort, followed by Bubble Sort and Selection Sort side by side"></a>
 </p>
 
-**Playback** tracks the animation. **Sort CPU** shows how much CPU time the sort takes, including the work of generating each step. Use **Benchmark** to save the results.
+See how long each sort takes and how many comparisons, swaps, and writes it makes. Select **Benchmark** to export the results as a CSV.
 
 ## Run locally
 

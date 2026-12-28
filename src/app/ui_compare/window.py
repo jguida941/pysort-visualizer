@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import csv
 import random
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,17 +63,18 @@ class _SideState:
     slot: str
     name: str
     visualizer: AlgorithmVisualizerBase
-    pane: Pane | None
-    transport: object | None
     details_button: QToolButton
     splitter: QSplitter
     detail_area: QScrollArea
     title_label: QLabel | None = None
-    step_label: QLabel | None = None
-    elapsed_label: QLabel | None = None
-    total_steps_fn: Callable[[], int] | None = None
-    start_time: float = 0.0
-    end_time: float = 0.0
+
+    @property
+    def pane(self) -> Pane:
+        return self.visualizer.pane
+
+    @property
+    def transport(self):
+        return self.visualizer.transport
 
 
 class CompareView(QWidget):
@@ -104,7 +104,6 @@ class CompareView(QWidget):
 
         self._left = self._make_side("left", left_default)
         self._right = self._make_side("right", right_default)
-        assert self._left.pane is not None and self._right.pane is not None
         self._controller = CompareController(self._left.transport, self._right.transport)
 
         self._build_ui(algo_names)
@@ -117,11 +116,11 @@ class CompareView(QWidget):
     # ------------------------------------------------------------------ side setup --
 
     @property
-    def left_pane(self) -> Pane | None:
+    def left_pane(self) -> Pane:
         return self._left.pane
 
     @property
-    def right_pane(self) -> Pane | None:
+    def right_pane(self) -> Pane:
         return self._right.pane
 
     @property
@@ -174,28 +173,13 @@ class CompareView(QWidget):
             slot=slot,
             name=algo_name,
             visualizer=viz,
-            pane=None,
-            transport=None,
             details_button=details_btn,
             splitter=splitter,
             detail_area=scroll,
-            total_steps_fn=viz.total_steps,
         )
 
-        pane = Pane(
-            visualizer=viz,
-            step_forward=viz.player_step_forward,
-            step_back=viz.player_step_back,
-            step_index=viz.player_step_index,
-            total_steps=state.total_steps_fn,
-            on_finished=lambda st=state: self._on_pane_finished(st),
-        )
-        state.pane = pane
-        state.transport = viz.transport
-
-        pane.stepped.connect(lambda idx, st=state: self._on_pane_step(st, idx))
-        pane.finished.connect(lambda st=state: self._on_pane_finished(st))
-
+        pane = viz.pane
+        pane.finished.connect(lambda: self._on_pane_finished(viz))
         details_btn.toggled.connect(lambda checked, st=state: self._on_toggle_details(st, checked))
 
         pane.set_hud_visible(True)
@@ -433,11 +417,6 @@ class CompareView(QWidget):
         header_row.addWidget(state.details_button)
         layout.addLayout(header_row)
 
-        # Remove duplicate Step and Time displays - info is in the viz already
-        # Set these to None so other code doesn't crash
-        state.step_label = None
-        state.elapsed_label = None
-
         # Main visualization area
         layout.addWidget(state.splitter, 1)
 
@@ -489,10 +468,7 @@ class CompareView(QWidget):
         show_values = bool(int(self._settings.value("compare/show_values", 0)))
         self.show_values_check.setChecked(show_values)
         for state in (self._left, self._right):
-            if state.pane is not None:
-                state.pane.set_show_values(show_values)
-            else:
-                state.visualizer.set_show_values(show_values)
+            state.pane.set_show_values(show_values)
 
         left_hud = bool(int(self._settings.value("compare/left/hud_visible", 1)))
         right_hud = bool(int(self._settings.value("compare/right/hud_visible", 1)))
@@ -525,16 +501,14 @@ class CompareView(QWidget):
         self._right.visualizer.set_fps(fps)
 
     def _refresh_controller(self) -> None:
-        if self._left.transport is not None:
-            self._controller.left = self._left.transport
-        if self._right.transport is not None:
-            self._controller.right = self._right.transport
+        self._controller.left = self._left.transport
+        self._controller.right = self._right.transport
 
     def _update_transport_capabilities(self) -> None:
         if not hasattr(self, "step_back_button"):
             return
         can_step_back = all(
-            state.transport is not None and state.transport.capabilities().get("step_back", False)
+            state.transport.capabilities().get("step_back", False)
             for state in (self._left, self._right)
         )
         self.step_back_button.setEnabled(can_step_back)
@@ -553,9 +527,8 @@ class CompareView(QWidget):
         self, state: _SideState, show_details: bool, *, persist: bool = True
     ) -> None:
         state.detail_area.setVisible(show_details)
-        if state.pane is not None:
-            state.pane.toggle_details(show_details)
-            state.pane.set_hud_visible(not show_details)
+        state.pane.toggle_details(show_details)
+        state.pane.set_hud_visible(not show_details)
         if show_details:
             state.splitter.setSizes([3_000_000, 1_000_000])
         else:
@@ -614,20 +587,9 @@ class CompareView(QWidget):
 
     # ------------------------------------------------------------------ slots --
 
-    def _on_pane_step(self, state: _SideState, index: int) -> None:
-        if state.step_label is not None:
-            total = state.total_steps_fn() if state.total_steps_fn else 0
-            total_txt = str(total) if total else "?"
-            state.step_label.setText(f"Step {index}/{total_txt}")
-
-    def _on_pane_finished(self, state: _SideState) -> None:
-        if state.pane is not None and state.transport is not None:
-            state.transport.set_capability("true_total", state.visualizer.total_steps_known())
-        self._post_toast(f"{state.name} finished.")
-
-    def _post_toast(self, message: str) -> None:
-        # Toast messages removed - status bar is gone
-        pass
+    @staticmethod
+    def _on_pane_finished(viz: AlgorithmVisualizerBase) -> None:
+        viz.transport.set_capability("true_total", viz.total_steps_known())
 
     def _on_left_algo_changed(self, index: int) -> None:
         algo = self.left_combo.itemData(index)
@@ -681,7 +643,6 @@ class CompareView(QWidget):
 
         state.visualizer = viz
         state.name = algo_name
-        state.total_steps_fn = viz.total_steps
 
         # Re-establish focus management for the new visualizer
         viz.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -701,20 +662,8 @@ class CompareView(QWidget):
 
         viz.mousePressEvent = handle_mouse_press
 
-        pane = Pane(
-            visualizer=viz,
-            step_forward=viz.player_step_forward,
-            step_back=viz.player_step_back,
-            step_index=viz.player_step_index,
-            total_steps=state.total_steps_fn,
-            on_finished=lambda st=state: self._on_pane_finished(st),
-        )
-        state.pane = pane
-        state.transport = viz.transport
-        pane.stepped.connect(lambda idx, st=state: self._on_pane_step(st, idx))
-        pane.finished.connect(lambda st=state: self._on_pane_finished(st))
-        if state.transport is not None:
-            state.transport.set_capability("true_total", False)
+        pane = viz.pane
+        pane.finished.connect(lambda: self._on_pane_finished(viz))
 
         # Restore the active/inactive pane border on the fresh visualizer —
         # the old widget carried the styleSheet, the replacement starts blank
@@ -743,15 +692,11 @@ class CompareView(QWidget):
 
         if self._current_array is not None:
             viz.prime_external_run(self._current_array)
-            pane.reset()
-            pane.set_hud_visible(not state.details_button.isChecked())
-            pane.toggle_details(state.details_button.isChecked())
             state.transport.set_capability("true_total", state.visualizer.total_steps_known())
             self._dataset_ready = True
         else:
             self._dataset_ready = False
-            if state.transport is not None:
-                state.transport.set_capability("true_total", False)
+            state.transport.set_capability("true_total", False)
         pane.set_show_values(self.show_values_check.isChecked())
         viz.set_fps(self.fps_slider.value())
         theme = self._settings.value("ui/theme", "dark")
@@ -806,27 +751,15 @@ class CompareView(QWidget):
         with QSignalBlocker(self.array_edit):
             self.array_edit.setText(",".join(str(x) for x in array))
         self._current_array = list(array)
-        start_time = time.perf_counter()
         for state in (self._left, self._right):
-            state.start_time = start_time
             state.visualizer.prime_external_run(array)
             # Update visualizer's preset/seed to match compare window's context
             state.visualizer._current_preset = self._current_preset
             state.visualizer._current_seed = self._current_seed
-            if state.pane is not None:
-                state.pane.reset()
-                state.pane.set_hud_visible(not state.details_button.isChecked())
-                state.pane.toggle_details(state.details_button.isChecked())
-                state.pane.set_show_values(self.show_values_check.isChecked())
-                if state.transport is not None:
-                    state.transport.set_capability(
-                        "true_total", state.visualizer.total_steps_known()
-                    )
-            else:
-                state.visualizer.set_show_hud(not state.details_button.isChecked())
-                state.visualizer.set_show_values(self.show_values_check.isChecked())
-            if state.step_label is not None:
-                state.step_label.setText("Step 0/?")
+            state.pane.set_hud_visible(not state.details_button.isChecked())
+            state.pane.toggle_details(state.details_button.isChecked())
+            state.pane.set_show_values(self.show_values_check.isChecked())
+            state.transport.set_capability("true_total", state.visualizer.total_steps_known())
         self._update_status()
         self._update_transport_capabilities()
         self._dataset_ready = True
@@ -876,26 +809,11 @@ class CompareView(QWidget):
     def _on_reset_clicked(self) -> None:
         self._controller.reset()
         if self._current_array is not None:
-            for state in (self._left, self._right):
-                state.visualizer.prime_external_run(self._current_array)
-                if state.pane is not None:
-                    state.pane.reset()
-                    state.pane.set_hud_visible(not state.details_button.isChecked())
-                    state.pane.toggle_details(state.details_button.isChecked())
-                    state.pane.set_show_values(self.show_values_check.isChecked())
-                    if state.transport is not None:
-                        state.transport.set_capability(
-                            "true_total", state.visualizer.total_steps_known()
-                        )
-                else:
-                    state.visualizer.set_show_hud(not state.details_button.isChecked())
-                    state.visualizer.set_show_values(self.show_values_check.isChecked())
-            self._dataset_ready = True
-        else:
-            self._dataset_ready = False
-            for state in (self._left, self._right):
-                if state.pane is not None and state.transport is not None:
-                    state.transport.set_capability("true_total", False)
+            self._apply_array(self._current_array)
+            return
+        self._dataset_ready = False
+        for state in (self._left, self._right):
+            state.transport.set_capability("true_total", False)
         self._update_status()
 
     def _on_step_forward(self) -> None:
@@ -922,10 +840,7 @@ class CompareView(QWidget):
     def _on_show_values_toggled(self, checked: bool) -> None:
         self._settings.setValue("compare/show_values", int(checked))
         for state in (self._left, self._right):
-            if state.pane is not None:
-                state.pane.set_show_values(checked)
-            else:
-                state.visualizer.set_show_values(checked)
+            state.pane.set_show_values(checked)
 
     def _collect_benchmark_row(self, state: _SideState, context: str) -> list | None:
         if state.visualizer is None or not self._dataset_ready:

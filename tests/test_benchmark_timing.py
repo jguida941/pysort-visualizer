@@ -6,11 +6,13 @@ from unittest.mock import patch
 import pytest
 from PyQt6.QtCore import QSettings
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QLabel
 
 from app.algos.registry import REGISTRY, load_all_algorithms
 from app.core import benchmark
 from app.core.benchmark import Measurement, measure_sort
 from app.ui_compare.window import CompareView
+from app.ui_shared.pane import Pane
 from app.ui_single.window import SuiteWindow
 
 load_all_algorithms()
@@ -94,8 +96,10 @@ def test_single_display_and_export_share_one_measurement(isolated, tmp_path, fps
     for _ in range(viz.total_steps()):
         viz.transport.step_forward()
     row = wait_for_result(viz)
-    assert "Playback" in viz.chip_time.text()
-    assert f"{viz.total_steps() / fps:.2f}s" in viz.chip_time.text()
+    assert viz.findChild(QLabel, "chipTime") is None
+    assert "Execution Time" in viz.chip_cpu.text()
+    assert "Median CPU time across seven runs" in viz.chip_cpu.toolTip()
+    assert viz.pane.logical_seconds() == pytest.approx(viz.total_steps() / fps)
     assert "123.5 µs" in viz.chip_cpu.text()
     assert row["duration_cpu_ms"] == "0.123456"
     assert float(row["duration_visual_ms"]) == pytest.approx(viz.total_steps() * 1000 / fps)
@@ -132,7 +136,8 @@ def test_compare_separate_results_and_csv_even_if_one_trial_fails(isolated, tmp_
     assert "Failed" in right.chip_cpu.text()
     assert "Failed" not in left.chip_cpu.text()
     for viz in (left, right):
-        assert viz.chip_time.isVisible() and viz.chip_cpu.isVisible()
+        assert viz.findChild(QLabel, "chipTime") is None
+        assert viz.chip_cpu.isVisible() and "Execution Time" in viz.chip_cpu.text()
     target = tmp_path / "compare.csv"
     with (
         patch.object(view, "_prompt_benchmark_path", return_value=target),
@@ -186,4 +191,29 @@ def test_live_compare_clocks_with_matching_inputs(isolated):
         )
         assert viz._benchmark_last_snapshot["measurement"].display() in viz.chip_cpu.text()
     assert rows[0]["steps"] != rows[1]["steps"]
+    view.close()
+
+
+def test_compare_uses_one_player_per_side_after_switch_and_reset(isolated):
+    view = CompareView()
+    view.show()
+    view.prepare_dataset(list(DATA))
+    for name in ("Bubble Sort", "Quick Sort"):
+        view.left_combo.setCurrentIndex(view.left_combo.findData(name))
+        view.controller.step_forward()
+        for state, pane in ((view._left, view.left_pane), (view._right, view.right_pane)):
+            viz = state.visualizer
+            assert viz.findChildren(Pane) == [pane]
+            assert pane is viz.pane
+            assert pane.step_index() == 1
+            assert pane.logical_seconds() == pytest.approx(1 / pane.visual_fps)
+            state.details_button.setChecked(True)
+            assert viz.chip_cpu.isVisible()
+            assert [
+                label for label in viz.stat_chips.findChildren(QLabel) if label.isVisible()
+            ] == [viz.chip_cpu]
+        view._on_reset_clicked()
+        for pane in (view.left_pane, view.right_pane):
+            assert pane.step_index() == 0
+            assert pane.logical_seconds() == 0
     view.close()

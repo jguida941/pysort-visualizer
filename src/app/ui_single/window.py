@@ -217,9 +217,6 @@ class SuiteWindow(QMainWindow):
 
         # ONE visualizer replaces the 13-tab QTabWidget.
         self._viz = AlgorithmVisualizerBase(algo_info=INFO[boot_key], algo_func=REGISTRY[boot_key])
-        pane = getattr(self._viz, "pane", None)
-        if pane is not None and hasattr(pane, "logical_elapsed_updated"):
-            pane.logical_elapsed_updated.connect(lambda _t: self._viz.canvas.update())
 
         # Sidebar (QTreeWidget) with the complexity-pill delegate.
         self._sidebar = QTreeWidget()

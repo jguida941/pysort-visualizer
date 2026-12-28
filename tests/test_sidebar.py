@@ -217,16 +217,19 @@ def test_natural_completion_fires_finish_once(qapp, clean_settings, caplog) -> N
         window.close()
 
 
-def test_time_chip_matches_logical_clock(qapp, clean_settings) -> None:
-    """Finding #3: the Time chip must show the CURRENT logical clock, not the
-    value from one step earlier."""
+def test_step_progress_is_separate_from_execution_time(qapp, clean_settings) -> None:
     window = SuiteWindow()
     try:
         viz = window.viz
         viz.prime_external_run([5, 2, 9, 1, 6, 3])
-        viz.pane.reset()
         for _ in range(7):
             viz.pane.step_forward()
-        assert _last_value(viz.chip_time) == f"{viz.pane.logical_seconds():.2f}s"
+        viz.pane.step_back()
+        assert _last_value(viz.chip_steps) == f"6/{viz.total_steps()}"
+        assert _last_value(viz.chip_cpu) == "Pending"
+        assert [name for _, name in viz._stat_chip_specs] == [
+            "Comparisons", "Swaps", "Writes", "Steps", "Execution Time"
+        ]
+        assert not {"elapsed_s", "wall_elapsed_s"} & viz._get_canvas_state()["metrics"].keys()
     finally:
         window.close()
