@@ -1,8 +1,8 @@
 # PySort Visualizer
 
-PySort lets you step through 13 sorting algorithms and compare any two side by side. Pause to inspect a swap, rewind a few steps, or watch how each algorithm handles the same input.
+PySort is an educational desktop app built with Python and PyQt6 that lets you explore how sorting algorithms work. 
 
-PySort is a desktop app built with Python and PyQt6.
+Step through each algorithm, pause to inspect a swap, rewind to revisit a step, or compare any two algorithms side by side to see how they perform on different inputs.
 
 ## Demo
 
