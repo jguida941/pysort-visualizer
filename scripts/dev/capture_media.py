@@ -23,9 +23,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 from PyQt6.QtCore import QSettings
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from app.algos.registry import INFO, load_all_algorithms
@@ -40,7 +43,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 # Fixed seed + fixed preset => a re-run reproduces byte-comparable framing, so a
 # refreshed screenshot diff shows real UI change and not a new random array.
 _SEED = 20260802
-_ARRAY_N = 28
+_ARRAY_N = 16
 _ARRAY_LO = 5
 _ARRAY_HI = 100
 
@@ -61,8 +64,7 @@ _STILL_ALGOS = ("Bubble Sort", "Quick Sort", "Merge Sort", "Radix Sort LSD")
 # The montage in demo.mp4 / demo.gif: two single-view sorts, then compare mode.
 _VIDEO_ALGOS = ("Bubble Sort", "Quick Sort")
 _VIDEO_FPS = 30
-_VIDEO_MAX_FRAMES_PER_ALGO = 200
-_VIDEO_COMPARE_FRAMES = 220
+
 
 # GIF quality. A 256-colour GIF is unkind to small UI text, and the previous
 # 760px downscale from a 1280px window was what made the demo look soft. A
@@ -99,41 +101,32 @@ def _settle(app: QApplication, rounds: int = 3) -> None:
 
 
 def _prime(app: QApplication, viz: object) -> None:
-    """Load the fixed dataset and bind a FRESH step generator to it.
-
-    ``_set_array`` deliberately does not touch ``_step_source``, so setting an
-    array alone leaves the old generator bound to the *previous* array -- the
-    canvas would then animate steps that do not describe the bars on screen.
-    Clearing the input field matters too: ``_ensure_run_is_ready`` parses that
-    field first and would otherwise re-load whatever text is in it instead of
-    the dataset we just set.
-    """
+    """Precompute the trace so the UI knows the denominator before frame one."""
     viz.le_input.clear()
-    viz._set_array(_dataset(), persist=False)  # noqa: SLF001 - the automation hook
-    viz._step_source = None  # noqa: SLF001 - force a rebind, not an early return
-    if not viz._ensure_run_is_ready():  # noqa: SLF001
-        raise RuntimeError("visualizer refused to prime a run")
+    viz.set_fps(_VIDEO_FPS)
+    viz.prime_external_run(_dataset())
+    if not viz.total_steps():
+        raise RuntimeError("capture requires a nonempty, bounded trace")
     _settle(app)
 
 
-def _run_length(app: QApplication, viz: object) -> int:
-    """Total steps in a full run, measured by exhausting a primed generator."""
-    _prime(app, viz)
-    steps = 0
-    while steps < 20_000 and viz.player_step_forward():
-        steps += 1
-    if steps == 0:
-        raise RuntimeError("primed run produced no steps")
-    return steps
+def _advance(viz: object) -> None:
+    before = viz.player_step_index()
+    previous = viz.pane.logical_seconds()
+    viz.transport.step_forward()
+    if viz.player_step_index() != before + 1 or viz.pane.logical_seconds() <= previous:
+        raise RuntimeError("capture did not advance playback")
+
+
+def _verify_result(viz: object) -> None:
+    if viz.player_step_index() != viz.total_steps() or viz._array != sorted(_dataset()):
+        raise RuntimeError("incomplete or incorrect sort")
 
 
 def _drive_to(app: QApplication, viz: object, fraction: float) -> None:
-    """Step the visualizer to ``fraction`` of its run so highlights are lit."""
-    total = _run_length(app, viz)
     _prime(app, viz)
-    for _ in range(max(1, int(total * fraction))):
-        if not viz.player_step_forward():
-            break
+    for _ in range(max(1, int(viz.total_steps() * fraction))):
+        _advance(viz)
     _settle(app)
 
 
@@ -206,6 +199,7 @@ def _capture_stills(app: QApplication, out_dir: Path) -> None:
         # prepare_dataset/controller live on the hosted CompareView, not on the
         # QMainWindow shell, which exposes only apply_theme publicly.
         view = compare._view  # noqa: SLF001
+        view.fps_slider.setValue(_VIDEO_FPS)
         view.prepare_dataset(_dataset())
         _settle(app)
         for _ in range(int(_ARRAY_N * 6)):
@@ -234,6 +228,7 @@ def _capture_compare_segment(app: QApplication, frame_dir: Path, index: int) -> 
         compare.show()
         _settle(app)
         view = compare._view  # noqa: SLF001 - see _capture_stills
+        view.fps_slider.setValue(_VIDEO_FPS)
         view.prepare_dataset(_dataset())
         _settle(app)
 
@@ -242,17 +237,18 @@ def _capture_compare_segment(app: QApplication, frame_dir: Path, index: int) -> 
             index += 1
 
         emitted = 0
-        while emitted < _VIDEO_COMPARE_FRAMES:
-            # CompareController.step_forward returns None, so unlike the single
-            # view there is no completion signal to break on; the frame budget is
-            # sized well under the shortest run at _ARRAY_N.
+        panes = (view._left.visualizer, view._right.visualizer)
+        for _ in range(max(v.total_steps() for v in panes)):
             view.controller.step_forward()
             app.processEvents()
             _grab(compare, frame_dir / f"f{index:06d}.png")
             index += 1
             emitted += 1
 
+        for viz in panes:
+            _verify_result(viz)
         for _ in range(_VIDEO_FPS):  # closing hold
+            QTest.qWait(1000 // _VIDEO_FPS)
             _grab(compare, frame_dir / f"f{index:06d}.png")
             index += 1
         print(f"captured compare mode: {emitted} frames")
@@ -281,41 +277,50 @@ def _capture_video(app: QApplication, out_dir: Path) -> None:
     try:
         for key in _VIDEO_ALGOS:
             if key not in INFO:
-                print(f"skipping {key}: not registered")
-                continue
+                raise RuntimeError(f"{key}: not registered")
             suite.select_algorithm(key)
             _settle(app)
             _prime(app, suite.viz)
 
             # Hold the opening frame briefly so each algorithm reads as a
             # distinct segment rather than a hard cut mid-sort.
-            for _ in range(_VIDEO_FPS // 2):
+            opening = _VIDEO_FPS // 2
+            if key == "Bubble Sort":
+                # Match the eight-second portfolio slot without dropping steps.
+                opening = 7 * _VIDEO_FPS - suite.viz.total_steps()
+                if opening < 0:
+                    raise RuntimeError("Bubble Sort exceeds the portfolio slot")
+            for _ in range(opening):
                 _grab(suite, frame_dir / f"f{index:06d}.png")
                 index += 1
 
             emitted = 0
-            while emitted < _VIDEO_MAX_FRAMES_PER_ALGO:
-                if not suite.viz.player_step_forward():
-                    break
+            for _ in range(suite.viz.total_steps()):
+                _advance(suite.viz)
                 app.processEvents()
                 _grab(suite, frame_dir / f"f{index:06d}.png")
                 index += 1
                 emitted += 1
 
-            for _ in range(_VIDEO_FPS):  # hold the sorted result
+            _verify_result(suite.viz)
+            for _ in range(_VIDEO_FPS):  # let the final confirmation sweep run
+                QTest.qWait(1000 // _VIDEO_FPS)
                 _grab(suite, frame_dir / f"f{index:06d}.png")
                 index += 1
-            # A segment of pure hold frames is a video of a still image; that
-            # must fail the run, not quietly ship as a "demo".
-            if emitted == 0:
-                _failures.append(f"video/{key}: 0 sort frames")
-                print(f"FAILED video/{key}: 0 sort frames")
-            else:
-                print(f"captured {key}: {emitted} sort frames")
+            print(f"captured {key}: {emitted} sort frames, {suite.viz.pane.logical_seconds():.2f}s")
+            if key == "Bubble Sort":
+                subprocess.run([
+                    "ffmpeg", "-y", "-loglevel", "error", "-framerate", str(_VIDEO_FPS),
+                    "-i", str(frame_dir / "f%06d.png"), "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-crf", "16", "-movflags", "+faststart",
+                    str(out_dir / "pysort-visualizer.mp4"),
+                ], check=True)
 
         suite.hide()
         index = _capture_compare_segment(app, frame_dir, index)
 
+        if _failures:
+            return
         if index == 0:
             _failures.append("video: no frames captured")
             print("FAILED video: no frames captured")
@@ -376,22 +381,20 @@ def main() -> None:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion("1.1.0")
 
-    settings = QSettings(ORG_NAME, APP_NAME)
-    original_theme = settings.value("ui/theme")
-    settings.setValue("ui/theme", "dark")
-    settings.sync()
-    apply_app_theme(app, theme_for_settings("dark"))
-
-    try:
+    # Keep saved datasets, theme and playback speed out of the recording.
+    # Explicit QSettings(org, app) ignores setDefaultFormat on macOS.
+    with tempfile.TemporaryDirectory() as settings_dir, ExitStack() as stack:
+        settings = QSettings(str(Path(settings_dir) / "capture.ini"), QSettings.Format.IniFormat)
+        for module in ("app.app", "app.core.base", "app.ui_single.window", "app.ui_compare.window"):
+            stack.enter_context(patch(f"{module}.QSettings", return_value=settings))
+        settings.setValue("ui/theme", "dark")
+        settings.setValue("compare/preset", "random")
+        settings.setValue("compare/seed", _SEED)
+        settings.setValue("compare/left", "Bubble Sort")
+        settings.setValue("compare/right", "Selection Sort")
+        apply_app_theme(app, theme_for_settings("dark"))
         _capture_stills(app, out_dir)
         _capture_video(app, out_dir)
-    finally:
-        # Leave the developer's own theme preference exactly as it was found.
-        if original_theme is None:
-            settings.remove("ui/theme")
-        else:
-            settings.setValue("ui/theme", original_theme)
-        settings.sync()
 
     if _failures:
         print(f"CAPTURE FAILED: {len(_failures)} asset(s) did not render: {_failures}")

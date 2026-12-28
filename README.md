@@ -4,13 +4,15 @@ Watch how 13 sorting algorithms rearrange the same numbers. This PyQt6 desktop a
 
 ## Demo
 
-Watch Bubble Sort swap neighbors, then Quick Sort partition the same 28 values around a pivot. The demo ends with two algorithms running side by side.
+Watch Bubble Sort swap neighbors, then Quick Sort partition the same 16 values around a pivot. The demo ends with two algorithms running side by side.
 
 <p align="center">
   <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Animated demo of Bubble Sort, Quick Sort, and side-by-side playback"></a>
 </p>
 
-[Watch the full-resolution video (MP4, 25 seconds)](img/demo.mp4)
+[Watch the full-resolution video (MP4, 21.5 seconds)](img/demo.mp4) · [Watch Bubble Sort alone (MP4, 8 seconds)](img/pysort-visualizer.mp4)
+
+**Time** shows playback progress. At 30 steps per second, Bubble Sort takes 199 steps and displays 6.63 seconds. Use **Benchmark** to measure execution time.
 
 ## Run locally
 

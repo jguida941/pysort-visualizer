@@ -147,11 +147,11 @@ class TestCompareModeStepping(unittest.TestCase):
             return step_index
 
         player = Player(
-            step_forward_cb=mock_step_forward,
-            step_back_cb=mock_step_back,
-            step_index_cb=get_step_index,
-            total_steps_cb=lambda: 100,
-            after_finish_cb=lambda: None
+            step_forward=mock_step_forward,
+            step_back=mock_step_back,
+            step_index=get_step_index,
+            total_steps=lambda: 100,
+            on_finished=lambda: None
         )
 
         player.set_visual_fps(60)

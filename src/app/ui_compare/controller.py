@@ -35,4 +35,4 @@ class CompareController(QObject):
 
     def is_running(self) -> bool:
         """Check if either pane is currently running."""
-        return self.left.is_running or self.right.is_running
+        return self.left.is_running() or self.right.is_running()

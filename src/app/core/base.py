@@ -1537,6 +1537,8 @@ class AlgorithmVisualizerBase(QWidget):
             self._total_steps_known = True
             self._step_source = iter(step_trace)
 
+        self._update_scrub_ui()
+        self._render_chips()
         self._update_ui_state("paused")
         dataset_snapshot = list(self._initial_array)
         run_id = self._benchmark_next_run_id
@@ -2476,7 +2478,8 @@ class AlgorithmVisualizerBase(QWidget):
     # ---------- scrub mode
 
     def _update_scrub_ui(self) -> None:
-        total = len(self._steps)
+        # A precomputed run has a stable denominator even while its history grows.
+        total = self.total_steps() or len(self._steps)
         self.sld_scrub.blockSignals(True)
         self.sld_scrub.setRange(0, total)
         self.sld_scrub.setValue(self._step_idx)

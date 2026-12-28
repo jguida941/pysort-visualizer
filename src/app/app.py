@@ -528,8 +528,14 @@ class LauncherWindow(QMainWindow):
         self._open_child(SuiteWindow)
 
     def _launch_compare(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        from app.algos.registry import INFO
         from app.ui_compare.window import CompareWindow
 
+        if not INFO:
+            QMessageBox.warning(self, "Compare unavailable", "No sorting algorithms are registered.")
+            return
         self._open_child(CompareWindow)
 
     def _open_child(self, window_cls: type[QMainWindow]) -> None:

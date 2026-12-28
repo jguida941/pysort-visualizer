@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PyQt6.QtCore import QSettings, Qt, QTimer
+from PyQt6.QtCore import QSettings, QSignalBlocker, Qt, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
@@ -97,6 +97,8 @@ class CompareView(QWidget):
         self._input_debounce_timer.timeout.connect(self._try_auto_apply_input)
 
         algo_names = sorted(INFO.keys())
+        if not algo_names:
+            raise RuntimeError("No sorting algorithms are registered.")
         left_default = algo_names[0]
         right_default = algo_names[1] if len(algo_names) > 1 else algo_names[0]
 
@@ -778,6 +780,7 @@ class CompareView(QWidget):
         self._refresh_controller()
 
     def _on_generate_clicked(self) -> None:
+        self._input_debounce_timer.stop()
         try:
             preset_key = self.preset_combo.currentData()
             if not isinstance(preset_key, str):
@@ -806,6 +809,8 @@ class CompareView(QWidget):
                 seed = int(seed_text)
             except ValueError as exc:
                 raise ValueError("Seed must be an integer") from exc
+            if seed < 0:
+                raise ValueError("Seed must be non-negative")
         else:
             seed = random.SystemRandom().randint(0, 2**32 - 1)
             self.seed_edit.setText(str(seed))
@@ -814,9 +819,11 @@ class CompareView(QWidget):
         return seed
 
     def _apply_array(self, array: list[int]) -> None:
+        # Mirroring the dataset must not invalidate it or schedule another run.
+        self._input_debounce_timer.stop()
+        with QSignalBlocker(self.array_edit):
+            self.array_edit.setText(",".join(str(x) for x in array))
         self._current_array = list(array)
-        joined = ",".join(str(x) for x in array)
-        self.array_edit.setText(joined)
         start_time = time.perf_counter()
         for state in (self._left, self._right):
             state.start_time = start_time
@@ -868,10 +875,10 @@ class CompareView(QWidget):
             if parsed:
                 self._apply_array(parsed)
             else:
-                try:
-                    self._on_generate_clicked()
-                except Exception:
-                    return False
+                # Generation reports input errors itself. Only a successful
+                # application can mark the dataset ready for playback.
+                self._on_generate_clicked()
+                return self._dataset_ready
         else:
             self._apply_array(self._current_array)
         self._dataset_ready = True

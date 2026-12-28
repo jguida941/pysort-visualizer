@@ -8,6 +8,9 @@ from PyQt6.QtTest import QTest
 
 from app.algos.registry import REGISTRY, INFO, load_all_algorithms
 from app.ui_compare.controller import CompareController
+from app.ui_compare.window import CompareView
+from app.app import LauncherWindow
+from PyQt6.QtCore import QSettings
 
 
 # Load algorithms for testing
@@ -23,78 +26,55 @@ def qapp():
     yield app
 
 
+@pytest.fixture
+def comparison(qapp, tmp_path, monkeypatch):
+    settings = QSettings(str(tmp_path / "compare.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr("app.ui_compare.window.QSettings", lambda *_: settings)
+    monkeypatch.setattr("app.core.base.QSettings", lambda: settings)
+    view = CompareView()
+    view.prepare_dataset([5, 3, 4, 1, 2])
+    yield view
+    view.controller.reset()
+    view.close()
+
+
 class TestCompareController:
-    """Test the CompareController that synchronizes both panes."""
+    """Observe the running state of the actual transports, including mixed states."""
 
-    def test_controller_initialization(self):
-        """Test that CompareController initializes correctly."""
-        left_transport = Mock()
-        right_transport = Mock()
+    def test_controller_initialization(self, comparison):
+        controller = comparison.controller
+        assert controller.is_running() is False
+        for side in (controller.left, controller.right):
+            side.play()
+            assert controller.is_running() is True
+            side.pause()
+            assert controller.is_running() is False
 
-        controller = CompareController(left_transport, right_transport)
-
-        assert controller.left == left_transport
-        assert controller.right == right_transport
-        assert controller._is_playing == False
-        assert controller._is_paused == False
-
-    def test_controller_play_both_panes(self):
-        """Test that play command starts both visualizations."""
-        left_transport = Mock()
-        left_transport.play = Mock()
-        right_transport = Mock()
-        right_transport.play = Mock()
-
-        controller = CompareController(left_transport, right_transport)
+    def test_controller_play_both_panes(self, comparison):
+        controller = comparison.controller
         controller.play()
+        assert controller.left.is_running() and controller.right.is_running()
+        assert controller.is_running() is True
 
-        left_transport.play.assert_called_once()
-        right_transport.play.assert_called_once()
-        assert controller._is_playing == True
-
-    def test_controller_pause_toggle(self):
-        """Test pause/resume functionality."""
-        left_transport = Mock()
-        left_transport.pause = Mock()
-        left_transport.resume = Mock()
-        right_transport = Mock()
-        right_transport.pause = Mock()
-        right_transport.resume = Mock()
-
-        controller = CompareController(left_transport, right_transport)
-
-        # Start playing
-        controller._is_playing = True
-
-        # First toggle - should pause
+    def test_controller_pause_toggle(self, comparison):
+        controller = comparison.controller
+        controller.play()
         controller.toggle_pause()
-        left_transport.pause.assert_called_once()
-        right_transport.pause.assert_called_once()
-        assert controller._is_paused == True
-
-        # Second toggle - should resume
+        assert not controller.left.is_running() and not controller.right.is_running()
+        assert controller.is_running() is False
         controller.toggle_pause()
-        left_transport.resume.assert_called_once()
-        right_transport.resume.assert_called_once()
-        assert controller._is_paused == False
+        assert controller.left.is_running() and controller.right.is_running()
+        assert controller.is_running() is True
 
-    def test_controller_reset(self):
-        """Test reset functionality."""
-        left_transport = Mock()
-        left_transport.reset = Mock()
-        right_transport = Mock()
-        right_transport.reset = Mock()
-
-        controller = CompareController(left_transport, right_transport)
-        controller._is_playing = True
-        controller._is_paused = True
-
+    def test_controller_reset(self, comparison):
+        controller = comparison.controller
+        controller.step_forward()
+        controller.play()
         controller.reset()
-
-        left_transport.reset.assert_called_once()
-        right_transport.reset.assert_called_once()
-        assert controller._is_playing == False
-        assert controller._is_paused == False
+        assert controller.is_running() is False
+        for side in (comparison._left, comparison._right):
+            assert not side.transport.is_running()
+            assert side.visualizer.player_step_index() == 0
 
     def test_controller_step_forward(self):
         """Test stepping forward in both visualizations."""
@@ -404,25 +384,38 @@ class TestVisualizationSync:
 class TestErrorHandling:
     """Test error handling in compare mode."""
 
-    def test_invalid_seed_input(self):
-        """Test handling of invalid seed input."""
-        invalid_seeds = ["abc", "12.34", "-1", ""]
+    @pytest.mark.parametrize("text", ["abc", "12.34", "-1"])
+    def test_invalid_seed_input(self, comparison, text):
+        comparison.array_edit.clear()
+        comparison.seed_edit.setText(text)
+        with patch.object(comparison, "_error") as error:
+            assert not comparison._ensure_dataset()
+            error.assert_called_once()
+        assert not comparison._dataset_ready
+        assert comparison._current_array is None
 
-        for seed_text in invalid_seeds:
-            if seed_text.strip():
-                try:
-                    seed = int(seed_text)
-                    # Negative seeds should be rejected
-                    if seed < 0:
-                        assert False, f"Negative seed {seed} should be rejected"
-                except ValueError:
-                    # This is expected for non-numeric input
-                    pass
+    @pytest.mark.parametrize("text", ["0", "42", ""])
+    def test_valid_or_automatic_seed(self, comparison, text):
+        comparison.array_edit.clear()
+        comparison.seed_edit.setText(text)
+        with patch.object(comparison, "_error") as error:
+            assert comparison._ensure_dataset(), error.call_args
+            error.assert_not_called()
+        assert comparison._current_array
+        assert comparison._current_seed == int(comparison.seed_edit.text())
+        if text:
+            assert comparison._current_seed == int(text)
 
-    def test_empty_algorithm_selection(self):
-        """Test handling when no algorithms are available."""
-        with patch('app.algos.registry.INFO', {}):
-            with patch('app.algos.registry.REGISTRY', {}):
-                # View should handle empty algorithm list gracefully
-                algo_names = sorted(INFO.keys())
-                assert len(algo_names) == 0
+    def test_empty_algorithm_selection(self, qapp):
+        launcher = LauncherWindow()
+        launcher.show()
+        try:
+            with patch.dict(INFO, clear=True), patch.dict(REGISTRY, clear=True):
+                with patch("PyQt6.QtWidgets.QMessageBox.warning") as warning:
+                    launcher._launch_compare()
+                    warning.assert_called_once()
+                assert launcher.isVisible()
+                with pytest.raises(RuntimeError, match="No sorting algorithms"):
+                    CompareView()
+        finally:
+            launcher.close()
