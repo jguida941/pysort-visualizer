@@ -6,7 +6,7 @@ PySort is a desktop app built with Python and PyQt6.
 
 ## Demo
 
-The demo starts with Bubble Sort, followed by Quick Sort. In the final comparison, Bubble Sort and Selection Sort put the same 16 values in order. Bubble Sort makes 64 swaps. Selection Sort makes 10.
+Watch how different algorithms sort the same set of numbers.
 
 <p align="center">
   <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Bubble Sort, then Quick Sort, followed by Bubble Sort and Selection Sort side by side"></a>
