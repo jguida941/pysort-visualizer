@@ -1,23 +1,11 @@
 """Unit tests for UI components."""
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
-from PyQt6.QtWidgets import QApplication, QWidget
-from PyQt6.QtCore import Qt, QSettings
-from PyQt6.QtTest import QTest
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QWidget
 
-from app.ui_compare.flip_card import FlipCard, AlgorithmDetailsCard
 from app.ui_compare.compare_theme import generate_compare_stylesheet
-from app.ui_shared.design_system import COLORS, FONTS, MIDNIGHT, PAPER, SPACING
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    """Create a QApplication instance for testing."""
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    yield app
+from app.ui_compare.flip_card import AlgorithmDetailsCard, FlipCard
+from app.ui_shared.design_system import COLORS, FONTS, MIDNIGHT, PAPER
 
 
 class TestFlipCard:
@@ -44,6 +32,8 @@ class TestFlipCard:
             summary="Summary",
             details_widget=QWidget()
         )
+
+        card.show()
 
         # Initially should show front content
         assert card.front_content.isVisible() == True
@@ -160,7 +150,7 @@ class TestDesignSystem:
 
     def test_spacing_values(self):
         """Test that spacing values follow the grid system."""
-        from app.ui_shared.design_system import SPACING, GRID_UNIT
+        from app.ui_shared.design_system import GRID_UNIT, SPACING
 
         for key, value in SPACING.items():
             if key != "none":
@@ -185,17 +175,15 @@ class TestDesignSystem:
 class TestCompareViewComponents:
     """Test individual components of the compare view."""
 
-    @patch('app.ui_compare.window.QSettings')
-    def test_dataset_card_creation(self, mock_settings, qapp):
-        """Test dataset card is created with correct controls."""
+    def test_dataset_card_creation(self, qapp):
+        """The dataset card offers a preset, a seed and an array."""
+        from app.presets import PRESETS
         from app.ui_compare.window import CompareView
 
-        # Mock the settings
-        mock_settings.return_value = MagicMock()
-
-        # Create the view (this will fail but we can test partial creation)
-        with pytest.raises(Exception):
-            view = CompareView()
+        view = CompareView()
+        offered = {view.preset_combo.itemData(i) for i in range(view.preset_combo.count())}
+        assert {preset.key for preset in PRESETS} <= offered
+        assert view.seed_edit.isEnabled() and view.array_edit.isEnabled()
 
     def test_transport_controls(self, qapp):
         """Test transport control buttons and their properties."""

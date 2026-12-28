@@ -31,13 +31,6 @@ from app.ui_shared.professional_theme import generate_stylesheet
 load_all_algorithms()
 
 
-@pytest.fixture(scope="session")
-def qapp() -> Generator[QApplication, None, None]:
-    instance = QApplication.instance()
-    app = instance if isinstance(instance, QApplication) else QApplication([])
-    yield app
-
-
 @pytest.fixture()
 def clean_settings() -> Generator[QSettings, None, None]:
     settings = QSettings(ORG_NAME, APP_NAME)

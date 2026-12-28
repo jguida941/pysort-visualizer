@@ -1,12 +1,21 @@
 import os
 from collections.abc import Generator
+from pathlib import Path
 from typing import cast
 
 import pytest
-from PyQt6.QtCore import QEventLoop, QTimer
+from PyQt6.QtCore import QEventLoop, QSettings, QTimer
 from PyQt6.QtWidgets import QApplication
 
+from app.ui_shared import constants
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+# The tests save under a name of their own, one per process. They never read or change
+# the settings of the installed app. This must run before any window module is imported.
+constants.ORG_NAME = f"{constants.ORG_NAME}.tests-{os.getpid()}"
+
+from app.ui_shared.settings import set_app_identity  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Collection quarantine (Phase 0.5 gate-hygiene debt).
@@ -34,10 +43,12 @@ collect_ignore = [
 def qapp() -> Generator[QApplication, None, None]:
     instance = QApplication.instance()
     app = cast(QApplication, instance) if instance is not None else QApplication([])
-    app.setOrganizationDomain("sortingviz.dev")
-    app.setOrganizationName("SortingViz")
-    app.setApplicationName("Sorting Visualizer")
+    set_app_identity(app)
     yield app
+    settings = QSettings(constants.ORG_NAME, constants.APP_NAME)
+    settings.clear()
+    settings.sync()
+    Path(settings.fileName()).unlink(missing_ok=True)
 
 
 @pytest.fixture()

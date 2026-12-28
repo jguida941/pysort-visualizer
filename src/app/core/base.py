@@ -42,21 +42,31 @@ Example:
 from __future__ import annotations
 
 import csv
-import json
 import logging
 import os
+import random
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import suppress
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from html import escape
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any, ClassVar, get_type_hints
 
 from PIL import Image
 from PIL.ImageQt import fromqimage
-from PyQt6.QtCore import QPointF, QRect, QRectF, QSettings, QSize, Qt, QTimer, pyqtSlot
+from PyQt6.QtCore import (
+    QPointF,
+    QRect,
+    QRectF,
+    QSettings,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    pyqtSlot,
+)
 from PyQt6.QtGui import (
     QAction,
     QBrush,
@@ -74,7 +84,6 @@ from PyQt6.QtGui import (
     QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -104,11 +113,25 @@ from PyQt6.QtWidgets import (
 from app.algos.registry import INFO, REGISTRY, AlgoInfo
 from app.core.benchmark import BENCHMARK_COLUMNS as CSV_COLUMNS
 from app.core.benchmark import Measurement
+from app.core.export import gif_positions, write_csv, write_gif, write_json
+from app.core.run import (
+    CUSTOM,
+    ArrayTextError,
+    Dataset,
+    Run,
+    format_values,
+    parse_seed,
+    parse_values,
+)
 from app.core.step import Step
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_preset, get_presets
 from app.ui_shared.benchmark import submit
 from app.ui_shared.design_system import MIDNIGHT, PAPER, Theme, theme_for_settings
 from app.ui_shared.pane import Pane
+from app.ui_shared.pending_edit import PendingEdit
+from app.ui_shared.save_path import with_ending
+from app.ui_shared.seed_field import SeedField
+from app.ui_shared.settings import read_int, read_text
 
 AlgorithmFunc = Callable[[list[int]], Iterator[Step]]
 
@@ -343,6 +366,11 @@ _install_crash_hook()
 # ------------------------ Config ------------------------
 
 
+_AT_LEAST_ONE = frozenset(
+    {"min_n", "max_n", "default_n", "fps_min", "fps_max", "fps_default", "checkpoint_stride"}
+)
+
+
 @dataclass
 class VizConfig:
     min_n: int = 5
@@ -367,6 +395,8 @@ class VizConfig:
     confirm_color: str = MIDNIGHT.op_confirm
     hud_color: str = MIDNIGHT.hud_text  # runtime value re-set from Theme.hud_text via THEME_PRESETS
     checkpoint_stride: int = 200  # snapshot frequency for scrub/reconstruct
+    # The names set by the user. A theme does not replace these.
+    chosen: ClassVar[frozenset[str]] = frozenset()
 
     @staticmethod
     def _coerce(expected_type: type[Any] | str, raw: Any) -> Any:
@@ -401,8 +431,24 @@ class VizConfig:
                 raw = os.environ.get(env_key)
             if raw not in (None, ""):
                 expected = hints.get(field.name, field.type)
-                overrides[field.name] = cls._coerce(expected, raw)
-        return cls(**overrides)
+                try:
+                    overrides[field.name] = cls._checked(field.name, cls._coerce(expected, raw))
+                except (TypeError, ValueError) as exc:
+                    LOGGER.warning("Ignored SORT_VIZ_%s=%r: %s", field.name.upper(), raw, exc)
+        config = cls(**overrides)
+        config.chosen = frozenset(overrides)
+        return config
+
+    @staticmethod
+    def _checked(name: str, value: Any) -> Any:
+        """Refuse a value that no part of the app can work with."""
+        if name.endswith("_color") and not QColor(value).isValid():
+            raise ValueError("not a colour")
+        if name in {"bar_gap_px", "padding_px"} and value < 0:
+            raise ValueError("must not be negative")
+        if name in _AT_LEAST_ONE and value < 1:
+            raise ValueError("must be at least 1")
+        return value
 
 
 # ------------------------ Canvas ------------------------
@@ -453,12 +499,17 @@ class VisualizationCanvas(QWidget):
             w = self.width()
             h = self.height()
             n = len(arr)
-            gap = self._cfg.bar_gap_px
-            bar_w = max(1, (w - 2 * self._cfg.padding_px - (n - 1) * gap) // max(1, n))
+            # Many bars leave no room for a gap or an outline: the bars themselves come first.
+            room = w - 2 * self._cfg.padding_px
+            gap = self._cfg.bar_gap_px if room // n > self._cfg.bar_gap_px + 1 else 0
+            bar_w = max(1, (room - (n - 1) * gap) // n)
+            outlined = bar_w > 2
             x = self._cfg.padding_px
 
             max_val = max(arr)
-            scale = (h - 2 * self._cfg.padding_px) / max(1, max_val)
+            lowest = min(0, min(arr))  # negative values are measured from the lowest one
+            scale = (h - 2 * self._cfg.padding_px) / max(1, max_val - lowest)
+            heights = [max(1, int((v - lowest) * scale)) for v in arr]
 
             base = QBrush(QColor(self._cfg.bar_color))
             cmpb = QBrush(QColor(self._cfg.cmp_color))
@@ -476,14 +527,26 @@ class VisualizationCanvas(QWidget):
             key_idx = set(highlights.get("key", ()))
             shift_idx = set(highlights.get("shift", ()))
             confirm_idx = set(confirms)
+            # The bars that the current step names are painted in its legend colour.
+            colour, named = state.get("focus") or ("", ())
+            focus_idx = set(named)
+            focus_brush = {
+                "compare": cmpb,
+                "swap": swpb,
+                "pivot": pivb,
+                "merge": mrgb,
+                "key": keyb,
+                "shift": shiftb,
+            }.get(colour, base)
 
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            for i, v in enumerate(arr):
-                bar_h = max(1, int(v * scale))
+            for i, bar_h in enumerate(heights):
                 y = h - self._cfg.padding_px - bar_h
 
                 if i in confirm_idx:
                     brush = confb
+                elif i in focus_idx:
+                    brush = focus_brush
                 elif i in key_idx:
                     brush = keyb
                 elif i in shift_idx:
@@ -501,20 +564,16 @@ class VisualizationCanvas(QWidget):
 
                 painter.fillRect(x, y, bar_w, bar_h, brush)
 
-                painter.drawRect(x, y, bar_w, bar_h)
+                if outlined:
+                    painter.drawRect(x, y, bar_w, bar_h)
                 x += bar_w + gap
 
-            labels_auto = (
-                metrics.get("total_steps", 0) > 0
-                and metrics.get("step_idx", 0) >= metrics.get("total_steps", 0)
-                and n <= 40
-            )
+            labels_auto = metrics.get("finished", False) and n <= 40
             if self._show_labels or labels_auto:
                 painter.setPen(QColor(self._cfg.hud_color))
                 font = painter.font()
                 x = self._cfg.padding_px
-                for v in arr:
-                    bar_h = max(1, int(v * scale))
+                for v, bar_h in zip(arr, heights, strict=True):
                     y = h - self._cfg.padding_px - bar_h
                     text = str(v)
 
@@ -587,7 +646,9 @@ class VisualizationCanvas(QWidget):
             bg_rect = QRect(x_text - pad, y_text - pad, w_text + pad * 2, h_text + pad * 2)
 
             # Panel
-            painter.setBrush(QColor(0, 0, 0, 120))  # translucent black
+            panel = QColor(self._cfg.bg_color)  # the bars show through a little
+            panel.setAlpha(215)
+            painter.setBrush(panel)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(bg_rect, 6, 6)
 
@@ -601,6 +662,39 @@ class VisualizationCanvas(QWidget):
 
 
 # ------------------------ Base Visualizer ------------------------
+
+_EXPORT_FORMATS = {
+    ".csv": "CSV (*.csv)",
+    ".json": "JSON (*.json)",
+    ".png": "PNG (*.png)",
+    ".gif": "GIF (*.gif)",
+}
+
+
+def _of_run(*path: str) -> property:
+    """A property of the visualizer that is stored in its current run."""
+    *owners, name = path
+
+    def owner(viz: AlgorithmVisualizerBase) -> Any:
+        found: Any = viz._run
+        for part in owners:
+            found = getattr(found, part)
+        return found
+
+    return property(
+        lambda viz: getattr(owner(viz), name),
+        lambda viz, value: setattr(owner(viz), name, value),
+    )
+
+
+def _of_dataset(name: str) -> property:
+    """The same for a fact of the run's dataset, which is replaced and never changed."""
+
+    def write(viz: AlgorithmVisualizerBase, value: Any) -> None:
+        viz._run.dataset = replace(viz._run.dataset, **{name: value})
+
+    return property(lambda viz: getattr(viz._run.dataset, name), write)
+
 
 
 class AlgorithmVisualizerBase(QWidget):
@@ -663,16 +757,6 @@ class AlgorithmVisualizerBase(QWidget):
         self._hud_visible = True
         self._finish_timer: QTimer | None = None
         self._show_values = False
-        self._external_total_steps = 0
-        self._precomputed_steps: list[Step] | None = None
-        self._total_steps_known = False
-
-        # Debounce timer for auto-applying typed input
-        self._input_debounce_timer = QTimer(self)
-        self._input_debounce_timer.setSingleShot(True)
-        self._input_debounce_timer.setInterval(1500)  # 1.5 second delay after typing stops
-        self._input_debounce_timer.timeout.connect(self._try_auto_apply_input)
-
         # Ensure this widget really paints a dark background (not the parent's light gray)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAutoFillBackground(True)
@@ -681,37 +765,13 @@ class AlgorithmVisualizerBase(QWidget):
         self.setPalette(pal)
 
         # model
-        self._array: list[int] = []
-        self._initial_array: list[int] = []
-        self._step_source: Iterator[Step] | None = None
-        self._steps: list[Step] = []
-        # checkpoint now stores: (step_idx, snapshot_array, comparisons, swaps, writes)
-        self._checkpoints: list[tuple[int, list[int], int, int, int]] = []
+        self._run = Run(Dataset(preset=DEFAULT_PRESET_KEY), self.title)
+        self._next_run_number = 1
+        self._listed_steps = 0
         self._confirm_progress: int = -1
-
-        # viz state
-        self._highlights: dict[str, tuple[int, ...]] = {
-            "compare": (),
-            "swap": (),
-            "pivot": (),
-            "merge": (),
-            "key": (),
-            "shift": (),
-        }
-        self._confirm_indices: tuple[int, ...] = tuple()
-
-        # metrics
-        self._comparisons = 0
-        self._swaps = 0
-        self._writes = 0
-        self._step_idx = 0
+        self._confirm_indices: tuple[int, ...] = ()
         self._narration_default = ""
         self._shortcuts: list[QShortcut] = []
-        self._current_preset = DEFAULT_PRESET_KEY
-        self._current_seed: int | None = None
-        self._benchmark_next_run_id = 1
-        self._benchmark_pending_run: dict[str, Any] | None = None
-        self._benchmark_last_snapshot: dict[str, Any] | None = None
 
         # UI
         self.pane = Pane(
@@ -725,11 +785,40 @@ class AlgorithmVisualizerBase(QWidget):
         self.transport = _VisualizerTransport(self)
 
         self._build_ui()
+        # The text of the array field replaces the run 1.5 seconds after the last edit.
+        self._edit = PendingEdit(lambda: (self.le_input.text(),), self._on_typing_paused, self)
+        self._seed = SeedField(self.le_seed)
         self._rebind()
         self._install_shortcuts()
         self._restore_preferences()
-        self._set_narration()
-        self._update_ui_state("idle")
+        self._refresh()
+        self.pane.running_changed.connect(self._sync_controls)
+
+    # ---------- the current run, under the names used before it had an owner
+
+    _array = _of_run("view", "array")
+    _highlights = _of_run("view", "highlights")
+    _comparisons = _of_run("view", "comparisons")
+    _swaps = _of_run("view", "swaps")
+    _writes = _of_run("view", "writes")
+    _steps = _of_run("steps")
+    _step_idx = _of_run("position")
+    _step_source = _of_run("source")
+    _benchmark_last_snapshot = _of_run("record")
+    _current_preset = _of_dataset("preset")
+    _current_seed = _of_dataset("seed")
+
+    @property
+    def _initial_array(self) -> list[int]:
+        return list(self._run.dataset.values)
+
+    @_initial_array.setter
+    def _initial_array(self, values: list[int]) -> None:
+        self._run.dataset = replace(self._run.dataset, values=tuple(values))
+
+    @property
+    def _input_debounce_timer(self) -> QTimer:
+        return self._edit.timer
 
     # ---------- abstract
 
@@ -760,7 +849,7 @@ class AlgorithmVisualizerBase(QWidget):
         # active theme.text in _repaint_transport_icons(), called here and again
         # on every apply_theme so both themes read bright-on-dark / dark-on-light.
         self.act_to_start = QAction("", self)
-        self.act_to_start.setToolTip("Jump to start (Reset)")
+        self.act_to_start.setToolTip("Jump to start")
         self.act_step_back = QAction("", self)
         self.act_step_back.setToolTip("Step backward (Left Arrow)")
         self.act_play = QAction("", self)
@@ -957,6 +1046,11 @@ class AlgorithmVisualizerBase(QWidget):
         self.lbl_narration.setMaximumHeight(self.fontMetrics().height() * 2 + 12)
         narration_layout.addWidget(self.narration_icon, 0)
         narration_layout.addWidget(self.lbl_narration, 1)
+        # Its place is kept while it is hidden, so that the canvas never changes size.
+        policy = self.narration_card.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.narration_card.setSizePolicy(policy)
+        self.lbl_narration.setFixedHeight(self.fontMetrics().height() * 2 + 12)
         self.narration_card.setVisible(False)
         root.addWidget(self.narration_card)
 
@@ -1151,37 +1245,20 @@ class AlgorithmVisualizerBase(QWidget):
     def set_algorithm(self, key: str, keep_dataset: bool = True) -> None:
         """Swap the visualized algorithm in place (Wave 3 §2).
 
-        Reuses the existing prime/reset path (the same ``_set_array`` /
-        ``_on_randomize`` used by Reset / Generate) so the widget lands in the
-        exact state a fresh Reset would: step index, metrics, checkpoints,
-        narration and canvas highlights all cleared. With ``keep_dataset=True``
-        the SAME initial array is replayed (apples-to-apples teaching); with
-        ``keep_dataset=False`` a new dataset is generated from the current
-        preset + seed.
+        With ``keep_dataset=True`` the same input starts a new run of the new
+        algorithm (apples-to-apples teaching). With ``keep_dataset=False`` a new
+        dataset is generated from the current preset and seed.
         """
         if key not in REGISTRY or key not in INFO:
             raise KeyError(f"Unknown algorithm: {key!r}")
-        self.pane.pause()
-        self._stop_finish_animation()  # a stale sweep must not outlive the switch
         self.algo_info = INFO[key]
         self.algo_func = REGISTRY[key]
         self.title = self.algo_info.name
-        self._step_source = None
-        self._confirm_progress = -1
-        # The snapshot describes the PREVIOUS algorithm's run; keeping it would
-        # let Benchmark export old visual metrics under the new algorithm's
-        # name (Wave-3 review finding #2).
-        self._benchmark_last_snapshot = None
         if keep_dataset:
-            if self._initial_array:
-                # Replay a COPY of the same initial array through the reset path.
-                self._set_array(list(self._initial_array), persist=False)
+            self._load(self._run.dataset)
         else:
             self._on_randomize()
         self._render_metadata()
-        self._set_narration()
-        self._render_chips()
-        self._update_ui_state("idle")
 
     # ---------- responsive toolbar ----------
 
@@ -1251,55 +1328,59 @@ class AlgorithmVisualizerBase(QWidget):
         self.act_play.setIcon(self._icon_pause if self.act_play.isChecked() else self._icon_play)
 
     def _on_play_toggled(self, checked: bool) -> None:
-        try:
-            if checked and not self.pane.is_running:
-                self._on_start()
-            elif not checked and self.pane.is_running:
-                self._transport_toggle_pause()
-        finally:
-            # Reflect the real playback state (play is a no-op with no data).
-            running = self.pane.is_running
-            if self.act_play.isChecked() != running:
-                self.act_play.blockSignals(True)
-                self.act_play.setChecked(running)
-                self.act_play.blockSignals(False)
-            self.act_play.setIcon(self._icon_pause if running else self._icon_play)
+        if checked != self.pane.is_running:
+            self._on_pause() if self._run.started else self._on_start()
+        # Play is a no-op without a usable array: show the real state again.
+        self._sync_controls()
 
     def _on_hud_toggled(self, checked: bool) -> None:
         self.set_show_hud(checked)
-        self._settings.setValue("single/hud_visible", int(bool(checked)))
+        self._remember("single/hud_visible", int(bool(checked)))
 
     def _on_export_format(self, suffix: str) -> None:
         """Export a single format chosen from the toolbar Export ▾ menu."""
-        if suffix != ".png" and not self._steps:
+        self._export((suffix,), f"steps{suffix}")
+
+    def _export(self, suffixes: tuple[str, ...], suggestion: str) -> None:
+        # What is saved is what was on screen when Export was chosen. The dialog can
+        # stay open while a typed array replaces the run.
+        run = self._run.replay()
+        picture = self.canvas.grab()
+        if suffixes != (".png",) and not run.steps:
             self._warn("No steps to export yet.")
             return
-        filters = {
-            ".csv": "CSV (*.csv)",
-            ".json": "JSON (*.json)",
-            ".png": "PNG (*.png)",
-            ".gif": "GIF (*.gif)",
-        }
-        options = QFileDialog.Option.DontUseNativeDialog
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export", f"steps{suffix}", filters[suffix], options=options
+        chosen, selected = QFileDialog.getSaveFileName(
+            self,
+            "Export",
+            suggestion,
+            ";;".join(_EXPORT_FORMATS[s] for s in suffixes),
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
-        if not path:
+        if not chosen:
             return
         try:
-            if not path.lower().endswith(suffix):
-                path = f"{path}{suffix}"
+            suffix = suffixes[0]
+            if len(suffixes) > 1:
+                typed = Path(chosen).suffix.lower()
+                suffix = typed or next(
+                    (s for s, name in _EXPORT_FORMATS.items() if name == selected), ".csv"
+                )
+                if suffix not in suffixes:
+                    raise ValueError(f"Unsupported export format: {suffix}")
+            path = with_ending(self, chosen, suffix)
+            if path is None:
+                return
             if suffix == ".csv":
-                self._export_csv(path)
-                summary = f"CSV ({len(self._steps)} rows)"
+                self._export_csv(str(path), run)
+                summary = f"CSV ({len(run.steps)} rows)"
             elif suffix == ".json":
-                self._export_json(path)
+                self._export_json(str(path), run)
                 summary = "JSON trace"
             elif suffix == ".png":
-                self._export_png(path)
+                self._export_png(str(path), picture)
                 summary = "PNG snapshot"
             else:
-                self._export_gif(path)
+                self._export_gif(str(path), run)
                 summary = "GIF animation"
             self.txt_log.append(f"Exported {summary} to {path}")
         except Exception as exc:
@@ -1421,108 +1502,65 @@ class AlgorithmVisualizerBase(QWidget):
     def set_show_values(self, show: bool) -> None:
         self._show_values = bool(show)
         self.canvas.set_show_labels(self._show_values)
-        self.canvas.update()
-        with suppress(AttributeError):
-            self.chk_labels.blockSignals(True)
-            self.chk_labels.setChecked(self._show_values)
-            self.chk_labels.blockSignals(False)
-        with suppress(AttributeError):
-            self.act_show_values.blockSignals(True)
-            self.act_show_values.setChecked(self._show_values)
-            self.act_show_values.blockSignals(False)
-        self._settings.setValue("viz/show_values", int(self._show_values))
+        for toggle in (self.chk_labels, self.act_show_values):
+            with QSignalBlocker(toggle):
+                toggle.setChecked(self._show_values)
+        self._remember("viz/show_values", int(self._show_values))
 
     def show_values(self) -> bool:
         return self._show_values
 
     def total_steps(self) -> int:
-        return self._external_total_steps if self._total_steps_known else 0
+        return self._run.total or 0
 
     def total_steps_known(self) -> bool:
-        return self._total_steps_known
+        return self._run.total is not None
 
     # ---------- player bridge (public, no privates from callers) ----------
 
     def player_step_forward(self) -> bool:
-        # If we have recorded steps and can advance within them
-        if self._step_idx < len(self._steps):
-            self._seek(self._step_idx + 1)
-            return True
-
-        # We're at or past the end of recorded steps
-        # Try to generate the next step
-        if self._step_source is not None:
-            # On exhaustion _advance_step returns False and the Player's
-            # _finish() callback starts the finish animation exactly once.
-            return self._advance_step()
-
-        # No more steps and no generator - we're already finished
-        # Don't trigger finish animation again, just return false
-        return False
+        # Returning False makes the Player finish, and its callback is the single
+        # owner of the finish display.
+        try:
+            moved = self._run.advance()
+        except Exception as exc:  # an unexpected error inside a sort
+            self._error(str(exc))
+            return False
+        if moved:
+            self._refresh()
+        return moved
 
     def player_step_back(self) -> bool:
         """Rewind one step if possible for external players."""
-        if self._step_idx > 0:
-            self._seek(self._step_idx - 1)
-            return True
-        return False
+        if self._run.position == 0:
+            return False
+        self._seek(self._run.position - 1)
+        return True
 
     def player_step_index(self) -> int:
-        return self._step_idx
+        return self._run.position
 
     def player_reset(self) -> None:
-        self.pane.reset()
-        if self._initial_array:
-            self._set_array(self._initial_array, persist=False)
-        self._step_source = None
+        self._load(self._run.dataset)
 
     def set_fps(self, fps: int) -> None:
-        fps_clamped = max(self.cfg.fps_min, min(self.cfg.fps_max, int(fps)))
+        """Set the playback speed. The player owns it, and the two controls show it."""
+        fps = max(self.cfg.fps_min, min(self.cfg.fps_max, int(fps)))
+        self.pane.set_visual_fps(fps)
         for widget in (self.sld_fps, self.spn_fps):
-            widget.blockSignals(True)
-            widget.setValue(fps_clamped)
-            widget.blockSignals(False)
-        self.pane.set_visual_fps(fps_clamped)
-        self._settings.setValue("viz/fps", fps_clamped)
+            with QSignalBlocker(widget):
+                widget.setValue(fps)
+        self._remember("viz/fps", fps)
+        self.canvas.update()
 
-    def prime_external_run(self, array: list[int]) -> None:
+    def prime_external_run(
+        self, array: list[int], preset: str = CUSTOM, seed: int | None = None
+    ) -> None:
+        """Show ``array`` and record its steps now, so that the total is known."""
         if not array:
             raise ValueError("Array cannot be empty")
-        self.pane.pause()
-        self._set_array(list(array), persist=False)
-        step_trace: list[Step] = []
-        exceeded_cap = False
-        try:
-            probe_generator = self._generate_steps(list(self._array))
-            for idx, step in enumerate(probe_generator, start=1):
-                if idx > PRECOMPUTE_STEP_CAP:
-                    exceeded_cap = True
-                    break
-                step_trace.append(step)
-        finally:
-            # Ensure the probe generator is exhausted if we broke early.
-            probe_generator = None
-
-        if exceeded_cap:
-            self._precomputed_steps = None
-            self._external_total_steps = 0
-            self._total_steps_known = False
-            self._step_source = self._generate_steps(list(self._array))
-        else:
-            self._precomputed_steps = step_trace
-            self._external_total_steps = len(step_trace)
-            self._total_steps_known = True
-            self._step_source = iter(step_trace)
-
-        self._update_scrub_ui()
-        self._render_chips()
-        self._update_ui_state("paused")
-        dataset_snapshot = list(self._initial_array)
-        run_id = self._benchmark_next_run_id
-        self._benchmark_next_run_id += 1
-        self._benchmark_pending_run = {"dataset": dataset_snapshot, "run": run_id}
-        self._benchmark_last_snapshot = None
-        self._set_narration()
+        self._load(Dataset(tuple(array), preset, seed))
+        self._start_run(ahead=PRECOMPUTE_STEP_CAP)
 
     def apply_theme(self, theme: str) -> None:
         if theme not in THEME_PRESETS:
@@ -1535,7 +1573,8 @@ class AlgorithmVisualizerBase(QWidget):
             self._repaint_transport_icons()
         preset = THEME_PRESETS[theme]
         for key, value in preset["cfg"].items():
-            setattr(self.cfg, key, value)
+            if key not in self.cfg.chosen:
+                setattr(self.cfg, key, value)
         self._theme_style = preset["style"].copy()
         if self.right_panel is not None:
             palette = self.right_panel.palette()
@@ -1572,8 +1611,8 @@ class AlgorithmVisualizerBase(QWidget):
         self.btn_start.clicked.connect(self._on_start)
         self.btn_pause.clicked.connect(self._on_pause)
         self.btn_reset.clicked.connect(self._on_reset)
-        self.sld_fps.valueChanged.connect(self._on_fps_changed)
-        self.spn_fps.valueChanged.connect(self._on_fps_changed)
+        self.sld_fps.valueChanged.connect(self.set_fps)
+        self.spn_fps.valueChanged.connect(self.set_fps)
         self.btn_export.clicked.connect(self._on_export)
         self.btn_benchmark.clicked.connect(self._on_benchmark)
         # Arm the auto-apply debounce on genuine user edits only. textEdited
@@ -1581,14 +1620,12 @@ class AlgorithmVisualizerBase(QWidget):
         # persisted-input restore in _restore_preferences no longer schedules a
         # 1.5s-later _set_array that would clobber a completed/in-progress run
         # (VR-1: zeroed Player._logical_accum + step_idx in the post-finish window).
-        self.le_input.textEdited.connect(self._on_input_changed)
-        self.le_input.editingFinished.connect(
-            lambda: self._settings.setValue("viz/last_input", self.le_input.text())
-        )
+        self.le_input.textEdited.connect(lambda: self._edit.note(0))
+        self.le_input.editingFinished.connect(self._remember_input)
         self.sld_scrub.valueChanged.connect(self._on_scrub_move)
         self.btn_step_fwd.clicked.connect(self._on_step_forward)
         self.btn_step_back.clicked.connect(self._on_step_back)
-        self.chk_labels.toggled.connect(self._on_labels_toggled)
+        self.chk_labels.toggled.connect(self.set_show_values)
 
     # ---------- transport wrappers
 
@@ -1596,54 +1633,24 @@ class AlgorithmVisualizerBase(QWidget):
         if not self._ensure_run_is_ready():
             return
         self.pane.play()
-        self.txt_log.append(f"Started at {self.pane.player._visual_fps} FPS")
-        LOGGER.info(
-            "Start algo=%s fps=%d n=%d",
-            self.title,
-            self.pane.player._visual_fps,
-            len(self._array),
-        )
-        self._update_ui_state("running")
+        fps = self.pane.visual_fps
+        self.txt_log.append(f"Started at {fps} FPS")
+        LOGGER.info("Start algo=%s fps=%d n=%d", self.title, fps, len(self._run.dataset.values))
 
     def _transport_toggle_pause(self) -> None:
-        if (
-            not self.pane.is_running
-            and self._step_source is None
-            and not self._ensure_run_is_ready()
-        ):
+        if not self.pane.is_running and not self._ensure_run_is_ready():
             return
         self.pane.toggle_pause()
-        running = self.pane.is_running
-        self.txt_log.append("Resumed" if running else "Paused")
-        self._update_ui_state("running" if running else "paused")
+        self.txt_log.append("Resumed" if self.pane.is_running else "Paused")
 
     def _transport_reset(self) -> None:
-        self.pane.reset()
-        if self._initial_array:
-            self._set_array(self._initial_array, persist=False)
-        self._step_source = None
+        self._load(self._run.dataset)
         self.txt_log.append("Reset")
-        self._update_ui_state("idle")
 
     def _transport_step_forward(self) -> None:
-        # If we have recorded steps and haven't reached the end yet, just step forward
-        if self._step_idx < len(self._steps):
+        # At the end of a finished run there is no next step, and Step does not start again.
+        if self._ensure_run_is_ready(restart=False):
             self.pane.step_forward()
-            return
-
-        # Check if we're already at the end and finished
-        if (
-            self._step_source is None
-            and self._step_idx >= len(self._steps)
-            and len(self._steps) > 0
-        ):
-            # We're at the end, don't restart
-            return
-
-        # Only ensure run is ready if we need to generate new steps
-        if not self._ensure_run_is_ready():
-            return
-        self.pane.step_forward()
 
     def _transport_step_back(self) -> None:
         self.pane.step_back()
@@ -1654,12 +1661,13 @@ class AlgorithmVisualizerBase(QWidget):
         if not self._show_controls:
             return
 
+        # The same handlers as the buttons, so a key explains bad input too.
         shortcuts = [
-            ("S", self._transport_play),
-            ("Space", self._transport_toggle_pause),
+            ("S", self._on_start),
+            ("Space", self._on_pause),
             ("R", self._on_randomize),
-            ("Left", self._transport_step_back),
-            ("Right", self._transport_step_forward),
+            ("Left", self._on_step_back),
+            ("Right", self._on_step_forward),
         ]
         for seq, handler in shortcuts:
             shortcut = QShortcut(QKeySequence(seq), self)
@@ -1672,52 +1680,42 @@ class AlgorithmVisualizerBase(QWidget):
             shortcut.setEnabled(False)
 
     def _restore_preferences(self) -> None:
-        fps = int(self._settings.value("viz/fps", self.cfg.fps_default))
-        for widget in (self.sld_fps, self.spn_fps):
-            widget.blockSignals(True)
-        self.sld_fps.setValue(fps)
-        self.spn_fps.setValue(fps)
-        for widget in (self.sld_fps, self.spn_fps):
-            widget.blockSignals(False)
+        if not self._show_controls:
+            # A Compare pane has no preferences of its own: its window owns them.
+            self.set_fps(self.cfg.fps_default)
+            return
+        settings = self._settings
+        self.set_fps(read_int(settings, "viz/fps", self.cfg.fps_default))
+        self.set_show_values(bool(read_int(settings, "viz/show_values", 0)))
 
-        last_input = self._settings.value("viz/last_input", "")
-        if isinstance(last_input, bytes):
-            last_input = last_input.decode()
-        self.le_input.setText(str(last_input))
+        preset = read_text(settings, "viz/preset", DEFAULT_PRESET_KEY)
+        if self.cmb_preset.findData(preset) < 0:
+            preset = DEFAULT_PRESET_KEY
+        self.cmb_preset.setCurrentIndex(self.cmb_preset.findData(preset))
 
-        preset_key = self._settings.value("viz/preset", DEFAULT_PRESET_KEY)
-        if isinstance(preset_key, bytes):
-            preset_key = preset_key.decode()
-        idx = self.cmb_preset.findData(preset_key)
-        if idx >= 0:
-            self.cmb_preset.setCurrentIndex(idx)
-            self._current_preset = str(preset_key)
-        else:
-            fallback_idx = self.cmb_preset.findData(DEFAULT_PRESET_KEY)
-            if fallback_idx >= 0:
-                self.cmb_preset.setCurrentIndex(fallback_idx)
-            self._current_preset = DEFAULT_PRESET_KEY
+        seed_text = read_text(settings, "viz/seed")
+        self._seed.restore(seed_text, bool(read_int(settings, "viz/seed_automatic", 0)))
+        with suppress(ValueError):
+            self._load(Dataset((), preset, parse_seed(seed_text)))
 
-        seed_value = self._settings.value("viz/seed", "")
-        if seed_value not in (None, ""):
-            self.le_seed.setText(str(seed_value))
-            try:
-                self._current_seed = int(seed_value)
-            except (TypeError, ValueError):
-                self._current_seed = None
-        else:
-            self._current_seed = None
+        # Text that is not an array stays a waiting edit, so Play explains it.
+        self.le_input.setText(read_text(settings, "viz/last_input"))
+        with suppress(ArrayTextError):
+            values = parse_values(self.le_input.text(), self.cfg.max_n)
+            if values:
+                self._load(Dataset(values))
+            self._edit.applied()
 
-        show_values_pref = self._settings.value("viz/show_values", 0)
-        try:
-            show_values = bool(int(show_values_pref))
-        except (TypeError, ValueError):
-            show_values = False
-        self.set_show_values(show_values)
+    def _remember(self, key: str, value: Any) -> None:
+        """Save a preference of the Single Visualizer. Compare panes save none."""
+        if self._show_controls:
+            self._settings.setValue(key, value)
 
-    def _persist_last_array(self, arr: list[int]) -> None:
-        rendered = ",".join(str(v) for v in arr)
-        self._settings.setValue("viz/last_input", rendered)
+    def _remember_input(self) -> None:
+        """Save what was typed. Text that is not an array leaves the last one saved."""
+        with suppress(ArrayTextError):
+            parse_values(self.le_input.text(), self.cfg.max_n)
+            self._remember("viz/last_input", self.le_input.text())
 
     def _set_narration(self, text: str | None = None) -> None:
         if getattr(self, "lbl_narration", None) is None:
@@ -1734,220 +1732,167 @@ class AlgorithmVisualizerBase(QWidget):
 
     # ---------- UI state machine
 
-    def _update_ui_state(self, state: str) -> None:
-        running = state == "running"
-        paused = state == "paused"
+    def _sync_controls(self, _running: bool | None = None) -> None:
+        """Enable what the player and the run allow. Nothing else decides this."""
+        running, run = self.pane.is_running, self._run
+        idle, has_array, has_steps = not running, bool(run.dataset.values), bool(run.steps)
 
-        can_start_new = not running
+        for field in (self.le_input, self.cmb_preset, self.le_seed, self.btn_random):
+            field.setEnabled(idle)
+        self.btn_start.setEnabled(idle)
+        self.btn_pause.setEnabled(running or run.started)
+        self.btn_reset.setEnabled(idle and has_array)
+        self.btn_export.setEnabled(idle and has_steps)
+        self.btn_benchmark.setEnabled(idle)
+        self.sld_scrub.setEnabled(idle and has_steps)
+        # An array alone is enough to step: the first step starts its run.
+        self.btn_step_fwd.setEnabled(idle and has_array)
+        self.btn_step_back.setEnabled(idle and run.position > 0)
 
-        self.le_input.setEnabled(can_start_new)
-        self.cmb_preset.setEnabled(can_start_new)
-        self.le_seed.setEnabled(can_start_new)
-        self.btn_random.setEnabled(can_start_new)
-        self.btn_start.setEnabled(can_start_new)
-
-        self.btn_pause.setEnabled(running or paused)
-
-        self.btn_reset.setEnabled(can_start_new and bool(self._initial_array))
-
-        has_steps = bool(self._steps)
-        self.btn_export.setEnabled(can_start_new and has_steps)
-        self.btn_benchmark.setEnabled(can_start_new)
-
-        allow_scrub = can_start_new and has_steps
-        # A dataset alone is enough for manual stepping: _transport_step_forward
-        # lazy-primes via _ensure_run_is_ready, so the toolbar must agree with
-        # the keyboard shortcut (Wave-3 review finding #1).
-        manual_forward_available = can_start_new and (
-            has_steps or self._step_source is not None or bool(self._initial_array)
-        )
-        self.sld_scrub.setEnabled(allow_scrub)
-        self.btn_step_fwd.setEnabled(manual_forward_available)
-        self.btn_step_back.setEnabled(can_start_new and self._step_idx > 0)
-
-        # Mirror the state onto the Wave 3 toolbar actions (single mode).
-        if hasattr(self, "act_play"):
-            self.act_play.blockSignals(True)
+        with QSignalBlocker(self.act_play):
             self.act_play.setChecked(running)
-            self.act_play.blockSignals(False)
-            self.act_play.setIcon(self._icon_pause if running else self._icon_play)
-            self.act_step_fwd.setEnabled(manual_forward_available)
-            self.act_step_back.setEnabled(can_start_new and self._step_idx > 0)
-            self.act_to_start.setEnabled(can_start_new and bool(self._initial_array))
-            self.act_to_end.setEnabled(allow_scrub)
-            self.tbtn_export.setEnabled(can_start_new and has_steps)
+        self.act_play.setIcon(self._icon_pause if running else self._icon_play)
+        self.act_step_fwd.setEnabled(idle and has_array)
+        self.act_step_back.setEnabled(idle and run.position > 0)
+        self.act_to_start.setEnabled(idle and has_array)
+        self.act_to_end.setEnabled(idle and has_steps)
+        self.tbtn_export.setEnabled(idle and has_steps)
 
     # ---------- state and metrics
 
     def _get_canvas_state(self) -> dict[str, Any]:
-        # Use external_total_steps when known (algorithm complete)
-        # Otherwise use the current step count
-        total_steps = self._external_total_steps if self._total_steps_known else len(self._steps)
+        return self._canvas_state_of(self._run) | {"confirm": self._confirm_indices}
 
-        snapshot = self._benchmark_last_snapshot
-        result = snapshot.get("measurement") if snapshot else None
-        cpu = result.display() if result else ("Measuring…" if snapshot else "Pending")
+    def recent_steps(self, count: int) -> list[Step]:
+        """The last ``count`` steps up to the position on screen."""
+        run = self._run
+        return run.steps[max(0, run.position - count) : run.position]
+
+    def _canvas_state_of(self, run: Run) -> dict[str, Any]:
+        view = run.view
+        result = run.record.get("measurement") if run.record else None
+        cpu = result.display() if result else ("Measuring…" if run.record else "Pending")
         return {
-            "array": self._array,
-            "highlights": self._highlights,
-            "confirm": self._confirm_indices,
+            "array": view.array,
+            "highlights": view.highlights,
+            "focus": view.focus,
             "metrics": {
                 "algo": self.title,
-                "comparisons": self._comparisons,
-                "swaps": self._swaps,
-                "writes": self._writes,
-                "fps": self.sld_fps.value(),
-                "step_idx": self._step_idx,
-                "total_steps": total_steps,
+                "comparisons": view.comparisons,
+                "swaps": view.swaps,
+                "writes": view.writes,
+                "fps": self.pane.visual_fps,
+                "step_idx": run.position,
+                "total_steps": len(run.steps) if run.total is None else run.total,
+                "finished": run.shows_result,
                 "cpu_display": cpu,
                 "cpu_error": result.error if result else "",
-                "preset": self._current_preset,
-                "seed": self._current_seed,
+                "preset": run.dataset.preset,
+                "seed": run.dataset.seed,
             },
             "hud_visible": self._hud_visible,
         }
 
+    def _load(self, dataset: Dataset) -> None:
+        """Show ``dataset`` as a new run. Every new array and algorithm comes through here."""
+        self._stop_finish_animation()
+        self.pane.reset()
+        self._run = Run(dataset, self.title, stride=self.cfg.checkpoint_stride)
+        self.lst_steps.clear()
+        self._listed_steps = 0
+        self._refresh()
+
+    def _start_run(self, ahead: int = 0) -> None:
+        self._run.start(self._next_run_number, self._generate_steps, ahead)
+        self._next_run_number += 1
+        self._refresh()
+
+    def _refresh(self) -> None:
+        """Make every widget show the current run at its current position."""
+        run = self._run
+        if run.shows_result:
+            self._confirm_indices = tuple(range(len(run.view.array))) if run.is_sorted else ()
+            self._set_narration(
+                "Array sorted!" if run.is_sorted else "Finished with a wrong result."
+            )
+        else:
+            self._confirm_indices = ()
+            self._set_narration(run.view.narration)
+        self._sync_step_list()
+        self._update_scrub_ui()
+        self._render_chips()
+        self._sync_controls()
+        self.canvas.update()
+
     def _set_array(self, arr: list[int], *, persist: bool = True) -> None:
         if not arr:
             raise ValueError("Array cannot be empty")
-        self._stop_finish_animation()  # a reset must also cancel a live sweep
-        self.pane.reset()
-        self._array = list(arr)
-        self._initial_array = list(arr)
-        self._external_total_steps = 0
-        self._precomputed_steps = None
-        self._total_steps_known = False
         if persist:
-            self._persist_last_array(arr)
-            self._current_preset = "custom"
-            self._current_seed = None
-        self._highlights = {
-            "compare": (),
-            "swap": (),
-            "pivot": (),
-            "merge": (),
-            "key": (),
-            "shift": (),
-        }
-        self._confirm_indices = tuple()
-        self._comparisons = 0
-        self._swaps = 0
-        self._writes = 0
-        self._steps.clear()
-        self._checkpoints.clear()
-        self._step_idx = 0
-        self.lst_steps.clear()
-        self._append_checkpoint(0)  # checkpoint at step 0
-        self._benchmark_last_snapshot = None
-        self._benchmark_pending_run = None
-        self.canvas.update()
-        self._update_ui_state("idle")
-        self._update_scrub_ui()
-        self._render_chips()
-
-    def _append_checkpoint(self, step_idx: int) -> None:
-        # store array snapshot and metrics
-        self._checkpoints.append(
-            (step_idx, list(self._array), self._comparisons, self._swaps, self._writes)
-        )
+            self._load(Dataset(tuple(arr)))
+            self._remember("viz/last_input", format_values(arr))
+        else:
+            self._load(replace(self._run.dataset, values=tuple(arr)))
 
     # ---------- controls
 
-    def _on_labels_toggled(self, checked: bool) -> None:
-        self._show_values = bool(checked)
-        self.canvas.set_show_labels(self._show_values)
-        self.canvas.update()
-        self._settings.setValue("viz/show_values", int(self._show_values))
-
-    def _on_input_changed(self, text: str) -> None:
-        """Start debounce timer to auto-apply input after typing stops."""
-        # Restart the debounce timer - will auto-apply after user stops typing
-        self._input_debounce_timer.start()
-
-    def _try_auto_apply_input(self) -> None:
-        """Attempt to parse and apply the current input text automatically."""
-        # Don't auto-apply if animation is running
-        if self.pane.is_running:
-            return
-
-        text = self.le_input.text().strip()
-        if not text:
-            return
-        try:
-            parsed = self._parse_input()
-            if parsed and len(parsed) > 0:
-                self._set_array(parsed)
-        except (ValueError, TypeError):
-            # Invalid input, do nothing
-            pass
-
     def _on_randomize(self) -> None:
         try:
-            import random
-
             n = self.cfg.default_n
             preset_key = self.cmb_preset.currentData(Qt.ItemDataRole.UserRole)
             if not isinstance(preset_key, str):
                 preset_key = DEFAULT_PRESET_KEY
 
-            seed = self._resolve_seed()
-            rng = random.Random(seed)
+            seed = self._seed.take()
             arr = generate_dataset(
                 preset_key,
                 n,
                 self.cfg.min_val,
                 self.cfg.max_val,
-                rng,
+                random.Random(seed),
             )
-            self._current_preset = preset_key
-            self._current_seed = seed
+            self._load(Dataset(tuple(arr), preset_key, seed))
             self.le_input.clear()
-            self._set_array(arr, persist=False)
-            self._settings.setValue("viz/last_input", "")
-            self._settings.setValue("viz/preset", preset_key)
-            self._settings.setValue("viz/seed", seed)
+            self._edit.applied()
+            self._remember("viz/last_input", "")
+            self._remember("viz/preset", preset_key)
+            self._remember("viz/seed", seed)
+            self._remember("viz/seed_automatic", int(self._seed.automatic))
             self.txt_log.append(f"Generated preset={preset_key} seed={seed} n={n}")
             LOGGER.info("Generated preset=%s seed=%d n=%d", preset_key, seed, n)
         except Exception as e:
             self._error(str(e))
 
-    def _ensure_run_is_ready(self) -> bool:
-        # If we already have a generator in progress, nothing to do.
-        if self._step_source is not None:
-            return True
+    def _settle_edit(self) -> None:
+        """Use a waiting edit now. Raises ``ArrayTextError`` if the text is not an array."""
+        if not self._show_controls or not self._edit.waiting:
+            return
+        values = parse_values(self.le_input.text(), self.cfg.max_n)
+        if values and values != self._run.dataset.values:
+            self._set_array(list(values))
+        self._edit.applied()
 
-        parsed = self._parse_input()
+    def _on_typing_paused(self) -> None:
+        # Text that is not an array yet stays in the field. Play and Step explain it.
+        if not self.pane.is_running:
+            with suppress(ArrayTextError):
+                self._settle_edit()
 
-        if parsed:
-            self._set_array(parsed)
-            self.le_input.setText(",".join(str(x) for x in parsed))
-        else:
-            if self._initial_array:
-                self._set_array(self._initial_array, persist=False)
-            else:
-                self._on_randomize()
-                if not self._array:
-                    return False
+    def _ensure_run_is_ready(self, *, restart: bool = True) -> bool:
+        """Use a waiting edit, then have a started run: the one on screen, or a new one.
 
-        self._step_source = self._generate_steps(list(self._array))
-        self.pane.reset()
-        self._update_ui_state("paused")
-        dataset_snapshot = list(self._initial_array) if self._initial_array else list(self._array)
-        run_id = self._benchmark_next_run_id
-        self._benchmark_next_run_id += 1
-        self._benchmark_pending_run = {"dataset": dataset_snapshot, "run": run_id}
-        self._benchmark_last_snapshot = None
+        A run that shows its result starts again, unless ``restart`` is false.
+        """
+        self._settle_edit()
+        if self._run.started and not (restart and self._run.shows_result and self._show_controls):
+            return True  # a finished Compare pane stays finished while the other goes on
+        if not self._run.dataset.values:
+            self._on_randomize()
+            if not self._run.dataset.values:
+                return False
+        elif self._run.started:
+            self._load(self._run.dataset)
+        self._start_run()
         return True
-
-    def _parse_input(self) -> list[int]:
-        text = self.le_input.text().strip()
-        if not text:
-            return []
-        parts = [p for p in text.replace(" ", "").split(",") if p]
-        arr = [int(p) for p in parts]
-        if len(arr) > self.cfg.max_n:
-            raise ValueError(f"Max length {self.cfg.max_n}, got {len(arr)}")
-        return arr
 
     def _on_start(self) -> None:
         try:
@@ -1967,63 +1912,8 @@ class AlgorithmVisualizerBase(QWidget):
         except Exception as e:
             self._error(str(e))
 
-    def _on_fps_changed(self, v: int) -> None:
-        # keep slider/spin synchronized without causing recursive events
-        for widget in (self.sld_fps, self.spn_fps):
-            if widget.value() != v:
-                widget.blockSignals(True)
-                widget.setValue(v)
-                widget.blockSignals(False)
-
-        clamped = max(self.cfg.fps_min, min(self.cfg.fps_max, int(v)))
-        self._settings.setValue("viz/fps", clamped)
-        self.pane.set_visual_fps(clamped)
-
     def _on_export(self) -> None:
-        if not self._steps:
-            self._warn("No steps to export yet.")
-            return
-        options = QFileDialog.Option.DontUseNativeDialog
-        filters = "CSV (*.csv);;JSON (*.json);;PNG (*.png);;GIF (*.gif)"
-        path, selected_filter = QFileDialog.getSaveFileName(
-            self,
-            "Export",
-            "steps",
-            filters,
-            options=options,
-        )
-        if not path:
-            return
-        try:
-            suffix = Path(path).suffix.lower()
-            filter_default = {
-                "CSV (*.csv)": ".csv",
-                "JSON (*.json)": ".json",
-                "PNG (*.png)": ".png",
-                "GIF (*.gif)": ".gif",
-            }
-            if not suffix:
-                suffix = filter_default.get(selected_filter, ".csv")
-                path = f"{path}{suffix}"
-
-            if suffix == ".csv":
-                self._export_csv(path)
-                summary = f"CSV ({len(self._steps)} rows)"
-            elif suffix == ".json":
-                self._export_json(path)
-                summary = "JSON trace"
-            elif suffix == ".png":
-                self._export_png(path)
-                summary = "PNG snapshot"
-            elif suffix == ".gif":
-                self._export_gif(path)
-                summary = "GIF animation"
-            else:
-                raise ValueError(f"Unsupported export format: {suffix}")
-
-            self.txt_log.append(f"Exported {summary} to {path}")
-        except Exception as e:
-            self._error(str(e))
+        self._export(tuple(_EXPORT_FORMATS), "steps")
 
     def _on_benchmark(self) -> None:
         try:
@@ -2033,17 +1923,16 @@ class AlgorithmVisualizerBase(QWidget):
                 return
 
             options = QFileDialog.Option.DontUseNativeDialog
-            path, _ = QFileDialog.getSaveFileName(
+            chosen, _ = QFileDialog.getSaveFileName(
                 self,
                 "Save Benchmark Results",
                 "benchmark.csv",
                 "CSV (*.csv)",
                 options=options,
             )
-            if not path:
+            path = with_ending(self, chosen, ".csv") if chosen else None
+            if path is None:
                 return
-            if Path(path).suffix.lower() != ".csv":
-                path = f"{path}.csv"
 
             with open(path, "w", newline="") as fh:
                 writer = csv.writer(fh)
@@ -2054,112 +1943,34 @@ class AlgorithmVisualizerBase(QWidget):
         except Exception as exc:
             self._error(str(exc))
 
-    def _export_csv(self, path: str) -> None:
-        with open(path, "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["idx", "op", "indices", "payload"])
-            for idx, step in enumerate(self._steps):
-                writer.writerow(
-                    [
-                        idx,
-                        step.op,
-                        ".".join(str(i) for i in step.indices),
-                        "" if step.payload is None else step.payload,
-                    ]
-                )
+    def _export_csv(self, path: str, run: Run | None = None) -> None:
+        write_csv(run or self._run, path)
 
-    def _export_json(self, path: str) -> None:
-        preset_key = self._current_preset
-        preset_label = "Custom"
-        if isinstance(preset_key, str) and preset_key != "custom":
-            try:
-                preset_label = get_preset(preset_key).label
-            except KeyError:
-                preset_label = preset_key
-        payload = {
-            "algo": self.title,
-            "preset": preset_key,
-            "preset_label": preset_label,
-            "seed": self._current_seed,
-            "config": {
-                "n": len(self._array),
-                "min": self.cfg.min_val,
-                "max": self.cfg.max_val,
-                "fps": self.sld_fps.value(),
-            },
-            "initial": self._initial_array,
-            "steps": [self._step_to_mapping(i, step) for i, step in enumerate(self._steps)],
-        }
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-
-    def _export_png(self, path: str) -> None:
-        pixmap = self.canvas.grab()
-        pixmap.save(path, "PNG")
-
-    def _export_gif(self, path: str) -> None:
-        if not self._steps:
-            raise ValueError("Run the algorithm before exporting a GIF.")
-
-        prev_idx = self._step_idx
-        indices: list[int] = []
-        stride = max(1, len(self._steps) // 120)
-        indices.extend(range(0, len(self._steps) + 1, stride))
-        if indices[-1] != len(self._steps):
-            indices.append(len(self._steps))
-
-        frames: list[Image.Image] = []
-        try:
-            for idx in indices:
-                self._seek(idx)
-                QApplication.processEvents()
-                qimage = self.canvas.grab().toImage()
-                frames.append(fromqimage(qimage).convert("RGBA"))
-        finally:
-            self._seek(prev_idx)
-            QApplication.processEvents()
-
-        if not frames:
-            raise ValueError("No frames captured for GIF export.")
-
-        duration_ms = max(20, int(1000 / max(1, self.sld_fps.value())))
-        first, *rest = frames
-        first.save(
+    def _export_json(self, path: str, run: Run | None = None) -> None:
+        write_json(
+            run or self._run,
             path,
-            format="GIF",
-            save_all=True,
-            append_images=rest if rest else [first.copy()],
-            duration=duration_ms,
-            loop=0,
-            disposal=2,
+            {"min": self.cfg.min_val, "max": self.cfg.max_val, "fps": self.pane.visual_fps},
         )
 
-    @staticmethod
-    def _step_to_mapping(idx: int, step: Step) -> dict[str, Any]:
-        payload: Any = step.payload
-        if isinstance(payload, tuple):
-            payload = list(payload)
-        return {
-            "idx": idx,
-            "op": step.op,
-            "indices": list(step.indices),
-            "payload": payload,
-        }
+    def _export_png(self, path: str, picture: QPixmap | None = None) -> None:
+        if not (picture or self.canvas.grab()).save(path, "PNG"):
+            raise OSError(f"Could not write {path}")
 
-    def _resolve_seed(self) -> int:
-        import random
-
-        seed_text = self.le_seed.text().strip()
-        if seed_text:
-            try:
-                seed = int(seed_text)
-            except ValueError as exc:
-                raise ValueError("Seed must be an integer") from exc
-        else:
-            seed = random.SystemRandom().randint(0, 2**32 - 1)
-            self.le_seed.setText(str(seed))
-        self._current_seed = seed
-        return seed
+    def _export_gif(self, path: str, run: Run | None = None) -> None:
+        # Drawn on a canvas of its own, so the window and its run stay as they are.
+        run = run or self._run.replay()
+        if not run.steps:
+            raise ValueError("Run the algorithm before exporting a GIF.")
+        canvas = VisualizationCanvas(lambda: self._canvas_state_of(run), self.cfg)
+        canvas.set_show_labels(self._show_values)
+        canvas.resize(self.canvas.size())
+        frames: list[Image.Image] = []
+        for position in gif_positions(run):
+            run.seek(position)
+            frames.append(fromqimage(canvas.grab().toImage()).convert("RGBA"))
+        canvas.deleteLater()
+        write_gif(frames, path, self.pane.visual_fps)
 
     def _collect_benchmark_rows(self) -> list[list[Any]]:
         row = self.get_last_run_benchmark_row()
@@ -2202,246 +2013,136 @@ class AlgorithmVisualizerBase(QWidget):
 
     @pyqtSlot(int, object)
     def _receive_measurement(self, run: int, result: Measurement) -> None:
-        snapshot = self._benchmark_last_snapshot
-        if snapshot is None or snapshot["run"] != run:
+        record = self._run.record
+        if record is None or record["run"] != run:
             return  # Reset, replacement input, or a newer run owns the display.
-        snapshot["measurement"] = result
+        record["measurement"] = result
         self._render_chips()
 
     # ---------- animation tick
 
-    def _advance_step(self) -> bool:
-        if self._step_source is None:
-            return False
-        try:
-            step = next(self._step_source)
-        except StopIteration:
-            self._step_source = None
-            # Do NOT start the finish animation here: returning False makes
-            # Player._step_once call _finish(), whose _after_finish_cb is the
-            # SINGLE owner of _start_finish_animation. Calling it here too
-            # double-fired the finish side effects on streaming completion
-            # (duplicate log + phantom benchmark snapshot; codex W3-r2).
-            return False
-        except Exception as exc:  # capture unexpected generator errors
-            self._step_source = None
-            self._error(str(exc))
-            return False
-
-        self._process_step(step)
-        return True
-
     def _process_step(self, step: Step) -> None:
-        narration = self._narrate_step(step)
-        self._apply_step(step)
-        self._steps.append(step)
-        if len(self._steps) % self.cfg.checkpoint_stride == 0:
-            self._append_checkpoint(len(self._steps))
-        self._append_step_list(step)
-        self._step_idx = len(self._steps)
-        self._update_scrub_ui()
-        self.canvas.update()
-        self._render_chips()
-        self._set_narration(narration)
+        self._run.append(step)
+        self._refresh()
 
     def _record_benchmark_snapshot(self) -> None:
-        dataset = list(self._initial_array)
-        if not dataset and self._benchmark_pending_run:
-            dataset = list(self._benchmark_pending_run.get("dataset", []))
-        if not dataset:
-            return
-
-        run_meta = self._benchmark_pending_run or {}
-        run_id = run_meta.get("run")
-        if run_id is None:
-            run_id = self._benchmark_next_run_id
-            self._benchmark_next_run_id += 1
-
-        logical_seconds = self.pane.logical_seconds()
-        wall_seconds = self.pane.elapsed_seconds()
-        sorted_flag = self._array == sorted(dataset)
-
-        self._benchmark_last_snapshot = {
-            "dataset": dataset,
-            "run": run_id,
-            "preset": self._current_preset,
-            "seed": self._current_seed,
-            "steps": len(self._steps),
-            "comparisons": self._comparisons,
-            "swaps": self._swaps,
-            "writes": self._writes,
-            "logical_seconds": logical_seconds,
-            "wall_seconds": wall_seconds,
-            "sorted": sorted_flag,
+        run = self._run
+        if run.record is not None or not run.dataset.values:
+            return  # going back and reaching the end again does not make it another run
+        run.record = {
+            "dataset": list(run.dataset.values),
+            "run": run.number,
+            "preset": run.dataset.preset,
+            "seed": run.dataset.seed,
+            "steps": len(run.steps),
+            "comparisons": run.view.comparisons,
+            "swaps": run.view.swaps,
+            "writes": run.view.writes,
+            "logical_seconds": self.pane.logical_seconds(),
+            "wall_seconds": self.pane.elapsed_seconds(),
+            "sorted": run.is_sorted,
             "measurement": None,
         }
-        self._benchmark_pending_run = None
-        submit(self._benchmark_last_snapshot, self.algo_func, self._receive_measurement)
-        self._render_chips()
+        submit(run.record, self.algo_func, self._receive_measurement)
 
     def _start_finish_animation(self) -> None:
+        run, view = self._run, self._run.view
         self.txt_log.append(
-            f"Finished. Comparisons={self._comparisons}, "
-            f"Swaps={self._swaps}, Writes={self._writes}"
+            f"Finished. Comparisons={view.comparisons}, Swaps={view.swaps}, Writes={view.writes}"
         )
         LOGGER.info(
             "Finished algo=%s comps=%d swaps=%d writes=%d",
             self.title,
-            self._comparisons,
-            self._swaps,
-            self._writes,
+            view.comparisons,
+            view.swaps,
+            view.writes,
         )
-        if not self._external_total_steps:
-            self._external_total_steps = len(self._steps)
-        self._total_steps_known = True
-        self._confirm_progress = 0
-        self._confirm_indices = tuple()
-        self._set_narration("Sort complete. Finalizing display…")
-
-        # Update canvas to show numbers immediately
-        self.canvas.update()
+        run.finish()
         self._record_benchmark_snapshot()
-
-        # Use a new, tracked timer for the finish sweep so reset/switch can
-        # kill it (Wave-3 review finding #4: an untracked timer survived
-        # set_algorithm and replayed "Array sorted!" onto the fresh state).
         self._stop_finish_animation()
-        finish_timer = QTimer(self)  # Parented to self for auto-cleanup
-        finish_timer.timeout.connect(lambda: self._finish_tick(finish_timer))
-        self._finish_timer = finish_timer
-        finish_timer.start(int(1000 / 60))
-        self._update_ui_state("finished")
+        self._refresh()
+        if not run.is_sorted:
+            return
+
+        # Confirm the bars one by one, then show the result again. The timer is kept
+        # so that a new run can stop it (Wave-3 review finding #4).
+        self._confirm_progress = 0
+        self._confirm_indices = ()
+        self._set_narration("Sort complete. Finalizing display…")
+        self._finish_timer = QTimer(self)
+        self._finish_timer.timeout.connect(self._finish_tick)
+        self._finish_timer.start(int(1000 / 60))
 
     def _stop_finish_animation(self) -> None:
-        timer = getattr(self, "_finish_timer", None)
-        if timer is not None:
-            timer.stop()
-            timer.deleteLater()
+        self._confirm_progress = -1
+        if self._finish_timer is not None:
+            self._finish_timer.stop()
+            self._finish_timer.deleteLater()
             self._finish_timer = None
 
-    def _finish_tick(self, timer: QTimer) -> None:
-        if self._confirm_progress < 0:
-            # Sentinel: the sweep was cancelled (reset/switch) — a stale tick
-            # must not resurrect highlights via negative indexing.
-            timer.stop()
-            timer.deleteLater()
-            if getattr(self, "_finish_timer", None) is timer:
-                self._finish_timer = None
-            return
-        if self._confirm_progress < len(self._array):
-            idx = self._confirm_progress
-            self._confirm_indices = tuple(list(self._confirm_indices) + [idx])
+    def _finish_tick(self) -> None:
+        if self._confirm_progress < len(self._run.view.array):
             self._confirm_progress += 1
+            self._confirm_indices = tuple(range(self._confirm_progress))
             self.canvas.update()
         else:
-            timer.stop()
-            timer.deleteLater()  # Clean up the timer
-            if getattr(self, "_finish_timer", None) is timer:
-                self._finish_timer = None
-            self._set_narration("Array sorted!")
-            self._confirm_progress = -1
+            self._stop_finish_animation()
+            self._refresh()
 
-    def _append_step_list(self, step: Step) -> None:
-        current_idx = len(self._steps)
+    def _append_step_list(self, number: int, step: Step) -> None:
         important_ops = {"swap", "set", "shift", "pivot", "merge_mark", "key"}
-        if (
-            current_idx > 1
-            and (current_idx % self.STEP_LIST_SAMPLE_RATE != 0)
-            and (step.op not in important_ops)
-        ):
+        if number > 1 and number % self.STEP_LIST_SAMPLE_RATE and step.op not in important_ops:
             return
-
-        display_idx = current_idx
-        text = f"{display_idx:04d} | {step.op}: {step.indices}" + (
+        text = f"{number:04d} | {step.op}: {step.indices}" + (
             f" -> {step.payload}" if step.payload is not None else ""
         )
         item = QListWidgetItem(text)
-        item.setData(Qt.ItemDataRole.UserRole, current_idx)
+        item.setData(Qt.ItemDataRole.UserRole, number)
         self.lst_steps.addItem(item)
         if self.lst_steps.count() > self.STEP_LIST_MAX_ITEMS:
             self.lst_steps.takeItem(0)
-        self.lst_steps.scrollToBottom()
+
+    def _sync_step_list(self) -> None:
+        """List the steps recorded so far. Moving within the run changes only the selection."""
+        steps = self._run.steps
+        while self._listed_steps < len(steps):
+            self._listed_steps += 1
+            self._append_step_list(self._listed_steps, steps[self._listed_steps - 1])
+        if self.lst_steps.isVisible():
+            self._select_shown_step()
+
+    def _select_shown_step(self) -> None:
+        """Select the last listed step up to the position on screen."""
+        low, high = 0, self.lst_steps.count()
+        while low < high:
+            middle = (low + high) // 2
+            if self.lst_steps.item(middle).data(Qt.ItemDataRole.UserRole) <= self._run.position:
+                low = middle + 1
+            else:
+                high = middle
+        self.lst_steps.setCurrentRow(low - 1)
 
     def _apply_step(self, step: Step) -> None:
-        op = step.op
-        idx = step.indices
-        # leave last highlight visible until we set a new one here
-        if op == "compare":
-            self._comparisons += 1
-            self._highlights["compare"] = idx
-        elif op == "swap":
-            self._swaps += 1
-            i, j = idx
-            self._array[i], self._array[j] = self._array[j], self._array[i]
-            self._highlights["swap"] = idx
-            self._highlights["shift"] = ()
-        elif op == "pivot":
-            self._highlights["pivot"] = idx
-        elif op == "merge_mark":
-            lo, hi = idx
-            self._highlights["merge"] = tuple(range(lo, hi + 1))
-        elif op == "merge_compare":
-            self._comparisons += 1
-            self._highlights["compare"] = idx
-            self._highlights["merge"] = (step.payload,) if isinstance(step.payload, int) else ()
-        elif op == "set":
-            k = idx[0]
-            payload = step.payload
-            if not isinstance(payload, int):
-                raise ValueError("set step requires int payload")
-            self._writes += 1
-            self._array[k] = payload
-            self._highlights["merge"] = (k,)
-            self._highlights["shift"] = ()
-        elif op == "shift":
-            k = idx[0]
-            payload = step.payload
-            if not isinstance(payload, int):
-                raise ValueError("shift step requires int payload")
-            self._writes += 1
-            self._array[k] = payload
-            self._highlights["shift"] = (k,)
-            self._highlights["merge"] = ()
-        elif op == "write":
-            k = idx[0]
-            payload = step.payload
-            if not isinstance(payload, int):
-                raise ValueError("write step requires int payload")
-            self._writes += 1
-            self._array[k] = payload
-            # mirror `set` highlight state so the canvas highlights the write
-            self._highlights["merge"] = (k,)
-            self._highlights["shift"] = ()
-        elif op == "note":
-            # narration-only marker: no array mutation, no highlight change
-            pass
-        elif op == "key":
-            self._highlights["key"] = idx
-        elif op == "confirm":
-            pass
-        else:
-            raise ValueError(f"Unknown step op: {op}")
+        self._run.view.apply(step)
 
     # ---------- scrub mode
 
     def _update_scrub_ui(self) -> None:
         # A precomputed run has a stable denominator even while its history grows.
-        total = self.total_steps() or len(self._steps)
-        self.sld_scrub.blockSignals(True)
-        self.sld_scrub.setRange(0, total)
-        self.sld_scrub.setValue(self._step_idx)
-        self.sld_scrub.blockSignals(False)
-        self.lbl_scrub.setText(f"Step: {self._step_idx}/{total}")
+        run = self._run
+        total = run.total or len(run.steps)
+        with QSignalBlocker(self.sld_scrub):
+            self.sld_scrub.setRange(0, total)
+            self.sld_scrub.setValue(run.position)
+        self.lbl_scrub.setText(f"Step: {run.position}/{total}")
 
     def _on_scrub_move(self, val: int) -> None:
-        self.pane.pause()
-        self._seek(val)
-        self.pane.sync_to_step(self._step_idx)
+        self._seek_from_shortcut(val)
 
-    def _seek_from_shortcut(self, target_idx: int):
+    def _seek_from_shortcut(self, target_idx: int) -> None:
         self.pane.pause()
         self._seek(target_idx)
-        self.pane.sync_to_step(self._step_idx)
+        self.pane.sync_to_step(self._run.position)
 
     def _on_step_forward(self) -> None:
         try:
@@ -2456,56 +2157,9 @@ class AlgorithmVisualizerBase(QWidget):
             self._error(str(e))
 
     def _seek(self, target_idx: int) -> None:
-        target_idx = max(0, min(len(self._steps), target_idx))
-
-        # find nearest checkpoint <= target_idx and restore array + metrics
-        ck_idx, ck_arr, ck_comps, ck_swaps, ck_writes = 0, list(self._initial_array), 0, 0, 0
-        for s_idx, snap, comps, swaps, writes in self._checkpoints:
-            if s_idx <= target_idx:
-                ck_idx, ck_arr, ck_comps, ck_swaps, ck_writes = (
-                    s_idx,
-                    list(snap),
-                    comps,
-                    swaps,
-                    writes,
-                )
-            else:
-                break
-
-        self._array = ck_arr
-        self._comparisons = ck_comps
-        self._swaps = ck_swaps
-        self._writes = ck_writes
-        self._confirm_indices = tuple()
-        self._confirm_progress = -1
-        self._highlights = {
-            "compare": (),
-            "swap": (),
-            "pivot": (),
-            "merge": (),
-            "key": (),
-            "shift": (),
-        }
-
-        narration = ""
-        for i in range(ck_idx, target_idx):
-            step = self._steps[i]
-            narration = self._narrate_step(step)
-            self._apply_step(step)
-
-        self._step_idx = target_idx
-        self._rebuild_step_list_after_seek(target_idx)
-        self._update_scrub_ui()
-        self.canvas.update()
-        self._render_chips()
-
-        if target_idx == 0:
-            self._set_narration()
-        else:
-            if not narration and target_idx <= len(self._steps):
-                last_step = self._steps[target_idx - 1]
-                narration = f"Viewing {last_step.op} at {last_step.indices}."
-            self._set_narration(narration)
+        self._stop_finish_animation()
+        self._run.seek(target_idx)
+        self._refresh()
 
     def _on_step_item_activated(self, item: QListWidgetItem) -> None:
         if item is None:
@@ -2514,57 +2168,12 @@ class AlgorithmVisualizerBase(QWidget):
         if isinstance(step_idx, int):
             self._seek_from_shortcut(step_idx)
 
-    def _rebuild_step_list_after_seek(self, target_idx: int) -> None:
-        """Show a contiguous window of steps around the scrub target for context."""
-        if not self._steps:
-            self.lst_steps.clear()
-            return
-
-        total_steps = len(self._steps)
-        window = min(self.STEP_LIST_MAX_ITEMS, total_steps)
-        if window <= 0:
-            self.lst_steps.clear()
-            return
-
-        half_window = window // 2
-        start = max(0, target_idx - half_window)
-        end = min(total_steps, start + window)
-        if end - start < window:
-            start = max(0, end - window)
-
-        self.lst_steps.clear()
-        selected_row: int | None = None
-
-        for i in range(start, end):
-            step = self._steps[i]
-            text = f"{step.op}: {step.indices}"
-            if step.payload is not None:
-                text += f" -> {step.payload}"
-            list_item = QListWidgetItem(text)
-            list_item.setData(Qt.ItemDataRole.UserRole, i + 1)
-            self.lst_steps.addItem(list_item)
-
-            if i == target_idx - 1:
-                selected_row = self.lst_steps.count() - 1
-
-        if selected_row is not None and 0 <= selected_row < self.lst_steps.count():
-            selected_item = self.lst_steps.item(selected_row)
-            if selected_item is not None:
-                self.lst_steps.setCurrentItem(selected_item)
-                self.lst_steps.scrollToItem(selected_item, QListWidget.ScrollHint.PositionAtCenter)
-        elif self.lst_steps.count():
-            if target_idx <= 0:
-                self.lst_steps.scrollToTop()
-            else:
-                self.lst_steps.scrollToBottom()
-
     # ---------- utils
 
     def pause_if_running(self) -> None:
         if self.pane.is_running:
             self.pane.pause()
             self.txt_log.append("Paused (auto)")
-            self._update_ui_state("paused")
 
     def hideEvent(self, event: QHideEvent | None) -> None:
         self.pause_if_running()
@@ -2581,61 +2190,7 @@ class AlgorithmVisualizerBase(QWidget):
     # ---------- step application and highlights
 
     def _narrate_step(self, step: Step) -> str:
-        arr = self._array
-        op = step.op
-        idx = step.indices
-        payload = step.payload
-
-        def safe_get(i: int) -> int | None:
-            return arr[i] if 0 <= i < len(arr) else None
-
-        try:
-            if op == "compare":
-                i, j = idx
-                return f"Comparing {safe_get(i)} (index {i}) with " f"{safe_get(j)} (index {j})."
-            if op == "merge_compare":
-                i, j = idx
-                dest = payload if isinstance(payload, int) else "?"
-                return (
-                    f"Comparing {safe_get(i)} (index {i}) with {safe_get(j)} (index {j}) "
-                    f"for position {dest}."
-                )
-            if op == "swap":
-                i, j = idx
-                if payload and isinstance(payload, tuple) and len(payload) == 2:
-                    val1, val2 = payload
-                    return f"Swapping {val1} (index {i}) with {val2} (index {j})."
-                return f"Swapping elements at indices {i} and {j}."
-            if op == "set":
-                k = idx[0]
-                old_val = safe_get(k)
-                return f"Setting index {k} from {old_val} to {payload}."
-            if op == "shift":
-                k = idx[0]
-                return f"Shifting {payload} into index {k}."
-            if op == "write":
-                k = idx[0]
-                return f"Writing {payload} at index {k}."
-            if op == "note":
-                return payload if isinstance(payload, str) else ""
-            if op == "pivot":
-                p = idx[0]
-                return f"Selecting {safe_get(p)} at index {p} as the pivot."
-            if op == "merge_mark":
-                lo, hi = idx
-                return f"Marking merge range {lo} – {hi}."
-            if op == "key":
-                if not idx:
-                    return "Key placement complete."
-                target = idx[0]
-                return f"Tracking key {payload} (target index {target})."
-            if op == "confirm" and idx:
-                i = idx[0]
-                return f"Confirming index {i} as sorted."
-        except (IndexError, ValueError, TypeError):
-            return ""
-
-        return ""
+        return self._run.view.describe(step)
 
 
 class _VisualizerTransport:

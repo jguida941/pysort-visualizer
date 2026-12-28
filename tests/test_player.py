@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from PyQt6.QtCore import QTimer
 from PyQt6.QtTest import QSignalSpy
 
 from app.core.player import Player
@@ -94,3 +95,51 @@ def test_player_manual_step_updates_elapsed() -> None:
     assert player.logical_seconds() > baseline_logical
     player.step_back()
     assert player.logical_seconds() == pytest.approx(0.0, abs=1e-6)
+
+
+def _steps_between(player, clock, fired, seconds, interval):
+    """Run the timer callback by hand on a clock we control and count the steps."""
+    before = len(fired)
+    for _ in range(int(seconds / interval)):
+        clock[0] += interval
+        player.findChild(QTimer).timeout.emit()
+    return len(fired) - before
+
+
+def _clocked_player(monkeypatch):
+    clock, fired = [100.0], []
+    monkeypatch.setattr("app.core.player.perf_counter", lambda: clock[0])
+    player = Player(
+        step_forward=lambda: fired.append(1) or True,
+        step_index=lambda: len(fired),
+        total_steps=lambda: 0,
+        on_finished=lambda: None,
+    )
+    return player, clock, fired
+
+
+def test_a_steady_speed_is_kept(qapp, monkeypatch):
+    player, clock, fired = _clocked_player(monkeypatch)
+    player.set_visual_fps(10)
+    player.play()
+    assert abs(_steps_between(player, clock, fired, 5.0, 0.1) - 50) <= 2
+
+
+def test_raising_the_speed_does_not_cause_a_burst(qapp, monkeypatch):
+    player, clock, fired = _clocked_player(monkeypatch)
+    player.set_visual_fps(5)
+    player.play()
+    _steps_between(player, clock, fired, 10.0, 0.2)
+    player.set_visual_fps(50)
+    assert _steps_between(player, clock, fired, 1.0, 0.02) <= 52
+
+
+def test_a_slow_machine_catches_up_after_a_pause_too(qapp, monkeypatch):
+    player, clock, fired = _clocked_player(monkeypatch)
+    player.set_visual_fps(20)
+    player.play()
+    assert _steps_between(player, clock, fired, 5.0, 0.1) >= 98
+    player.pause()
+    clock[0] += 30.0
+    player.play()
+    assert _steps_between(player, clock, fired, 5.0, 0.1) >= 98

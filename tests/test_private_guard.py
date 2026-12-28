@@ -17,7 +17,8 @@ GUARD_NAME = Path(__file__).name
 
 @pytest.mark.parametrize(
     "path",
-    [p for p in TEST_ROOT.glob("**/*.py") if p.name not in {"__init__.py", GUARD_NAME}],
+    sorted(p for p in TEST_ROOT.glob("**/*.py") if p.name not in {"__init__.py", GUARD_NAME}),
+    ids=lambda path: path.name,
 )
 def test_tests_do_not_touch_privates(path: Path) -> None:
     text = path.read_text()

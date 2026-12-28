@@ -8,13 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings, QSignalBlocker, Qt, QTimer
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QHideEvent, QShowEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -32,12 +31,17 @@ from PyQt6.QtWidgets import (
 
 from app.algos.registry import INFO, REGISTRY, load_all_algorithms
 from app.core.base import AlgorithmVisualizerBase
+from app.core.run import ArrayTextError, Dataset, format_values, parse_values
 from app.presets import DEFAULT_PRESET_KEY, generate_dataset, get_presets
 from app.ui_compare.controller import CompareController
 from app.ui_shared.constants import APP_NAME, ORG_NAME
 from app.ui_shared.design_system import SPACING, theme_for_settings
 from app.ui_shared.pane import Pane
+from app.ui_shared.pending_edit import PendingEdit
 from app.ui_shared.professional_theme import apply_app_theme
+from app.ui_shared.save_path import with_ending
+from app.ui_shared.seed_field import SeedField
+from app.ui_shared.settings import read_int
 
 load_all_algorithms()
 
@@ -84,17 +88,8 @@ class CompareView(QWidget):
         super().__init__(parent)
         self.setObjectName("compare_root")
         self._settings = QSettings(ORG_NAME, APP_NAME)
-        self._current_array: list[int] | None = None
-        self._current_seed: int | None = None
-        self._current_preset: str = DEFAULT_PRESET_KEY
-        self._dataset_ready = False
+        self._dataset = Dataset(preset=DEFAULT_PRESET_KEY)  # what both panes show
         self._status_prefix = ""
-
-        # Debounce timer for auto-applying typed input
-        self._input_debounce_timer = QTimer(self)
-        self._input_debounce_timer.setSingleShot(True)
-        self._input_debounce_timer.setInterval(1500)  # 1.5 second delay after typing stops
-        self._input_debounce_timer.timeout.connect(self._try_auto_apply_input)
 
         algo_names = sorted(INFO.keys())
         if not algo_names:
@@ -107,11 +102,93 @@ class CompareView(QWidget):
         self._controller = CompareController(self._left.transport, self._right.transport)
 
         self._build_ui(algo_names)
+        # The fields replace the dataset 1.5 seconds after the last edit.
+        self._edit = PendingEdit(self._field_texts, self._on_edit_paused, self)
+        self._seed = SeedField(self.seed_edit)
         self._restore_settings()
         # Restoring a preset or seed is not a user edit. Do not replace a
         # freshly started run or open a delayed dialog from a previous view.
-        self._input_debounce_timer.stop()
+        self._edit.applied()
+        self._sync_controls()
         self._apply_theme_to_panes("dark")
+
+    # ------------------------------------------------------------------ dataset --
+
+    @property
+    def _input_debounce_timer(self) -> QTimer:
+        return self._edit.timer
+
+    @property
+    def _dataset_ready(self) -> bool:
+        """Whether the panes show what the fields ask for."""
+        return bool(self._dataset.values) and not self._edit.waiting
+
+    @property
+    def _current_array(self) -> list[int] | None:
+        return list(self._dataset.values) if self._dataset_ready else None
+
+    @_current_array.setter
+    def _current_array(self, values: list[int]) -> None:
+        self._load(Dataset(tuple(values)))
+
+    @property
+    def _current_preset(self) -> str:
+        return self._dataset.preset
+
+    @property
+    def _current_seed(self) -> int | None:
+        return self._dataset.seed
+
+    def _field_texts(self) -> tuple[str, ...]:
+        preset = str(self.preset_combo.currentData())
+        return self.array_edit.text(), preset, self.seed_edit.text()
+
+    def _load(self, dataset: Dataset) -> None:
+        """Give both panes the same new dataset. Every new array comes through here."""
+        self._dataset = dataset
+        with QSignalBlocker(self.array_edit):
+            self.array_edit.setText(format_values(dataset.values))
+        self._edit.applied()
+        self._prime_panes()
+
+    def _prime_panes(self) -> None:
+        for state in (self._left, self._right):
+            self._prime(state)
+            state.pane.set_hud_visible(not state.details_button.isChecked())
+            state.pane.toggle_details(state.details_button.isChecked())
+            state.pane.set_show_values(self.show_values_check.isChecked())
+        self._update_status()
+        self._sync_controls()
+
+    def _prime(self, state: _SideState) -> None:
+        data = self._dataset
+        if data.values:
+            state.visualizer.prime_external_run(list(data.values), data.preset, data.seed)
+        state.transport.set_capability("true_total", state.visualizer.total_steps_known())
+
+    def _settle_edit(self) -> None:
+        """Show what the fields ask for. Raises ``ValueError`` for text that cannot be used."""
+        typed = parse_values(self.array_edit.text(), self._left.visualizer.cfg.max_n)
+        if typed and (self._edit.asks_for(0) or not self._dataset.values):
+            self._load(Dataset(typed))
+        else:
+            self._generate()
+
+    def _on_edit_paused(self) -> None:
+        try:
+            self._settle_edit()
+        except ArrayTextError:
+            pass  # still typing; Start and Step explain it
+        except ValueError as exc:
+            self._error(str(exc))
+
+    def hideEvent(self, event: QHideEvent | None) -> None:
+        super().hideEvent(event)
+        self._edit.timer.stop()
+
+    def showEvent(self, event: QShowEvent | None) -> None:
+        super().showEvent(event)
+        self._edit.note()
 
     # ------------------------------------------------------------------ side setup --
 
@@ -178,14 +255,18 @@ class CompareView(QWidget):
             detail_area=scroll,
         )
 
-        pane = viz.pane
-        pane.finished.connect(lambda: self._on_pane_finished(viz))
+        self._follow(viz)
         details_btn.toggled.connect(lambda checked, st=state: self._on_toggle_details(st, checked))
 
-        pane.set_hud_visible(True)
-        pane.toggle_details(False)
-        self._update_transport_capabilities()
+        viz.pane.set_hud_visible(True)
+        viz.pane.toggle_details(False)
         return state
+
+    def _follow(self, viz: AlgorithmVisualizerBase) -> None:
+        """Keep the shared controls in step with a pane, whatever moves it."""
+        viz.pane.finished.connect(lambda: self._on_pane_finished(viz))
+        viz.pane.running_changed.connect(self._sync_controls)
+        viz.pane.stepped.connect(self._sync_controls)
 
     # ------------------------------------------------------------------ UI build --
 
@@ -244,6 +325,7 @@ class CompareView(QWidget):
         self.left_combo.setObjectName("algo_selector")
         for name in algo_names:
             self.left_combo.addItem(name, name)
+        self.left_combo.setCurrentText(self._left.name)
 
         lbl_right = QLabel("Right:")
         lbl_right.setObjectName("control_label")
@@ -251,6 +333,7 @@ class CompareView(QWidget):
         self.right_combo.setObjectName("algo_selector")
         for name in algo_names:
             self.right_combo.addItem(name, name)
+        self.right_combo.setCurrentText(self._right.name)
 
         # Array input
         lbl_array = QLabel("Array:")
@@ -296,9 +379,9 @@ class CompareView(QWidget):
         self.left_combo.currentIndexChanged.connect(self._on_left_algo_changed)
         self.right_combo.currentIndexChanged.connect(self._on_right_algo_changed)
         self.generate_button.clicked.connect(self._on_generate_clicked)
-        self.array_edit.textChanged.connect(self._mark_dataset_dirty)
-        self.preset_combo.currentIndexChanged.connect(self._on_preset_or_seed_changed)
-        self.seed_edit.textChanged.connect(self._on_preset_or_seed_changed)
+        self.array_edit.textChanged.connect(lambda: self._edit.note(0))
+        self.preset_combo.currentIndexChanged.connect(lambda: self._edit.note(1))
+        self.seed_edit.textChanged.connect(lambda: self._edit.note(2))
 
         _cap_card_height(card)
         return card
@@ -319,9 +402,11 @@ class CompareView(QWidget):
         self.pause_button.setObjectName("transport_button")
         self.reset_button = QPushButton("Reset")
         self.reset_button.setObjectName("transport_button")
-        self.step_back_button = QPushButton("Step")
+        self.step_back_button = QPushButton("Step back")
+        self.step_back_button.setToolTip("Step backward (Left Arrow)")
         self.step_back_button.setObjectName("transport_button")
-        self.step_forward_button = QPushButton("Step")
+        self.step_forward_button = QPushButton("Step forward")
+        self.step_forward_button.setToolTip("Step forward (Right Arrow)")
         self.step_forward_button.setObjectName("transport_button")
         self.benchmark_button = QPushButton("Benchmark")
         self.benchmark_button.setObjectName("transport_button")
@@ -330,13 +415,14 @@ class CompareView(QWidget):
         fps_label = QLabel("FPS:")
         fps_label.setObjectName("control_label")
         self.fps_slider = QSlider(Qt.Orientation.Horizontal)
-        self.fps_slider.setRange(1, 60)
-        self.fps_slider.setValue(24)
+        cfg = self._left.visualizer.cfg
+        self.fps_slider.setRange(cfg.fps_min, cfg.fps_max)
+        self.fps_slider.setValue(cfg.fps_default)
         self.fps_slider.setFixedWidth(140)
 
         self.fps_spin = QSpinBox()
-        self.fps_spin.setRange(1, 60)
-        self.fps_spin.setValue(24)
+        self.fps_spin.setRange(cfg.fps_min, cfg.fps_max)
+        self.fps_spin.setValue(cfg.fps_default)
         self.fps_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.fps_spin.setFixedWidth(50)
         self.fps_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -357,6 +443,17 @@ class CompareView(QWidget):
         self.controls_toggle.setObjectName("transport_button")
         self.controls_toggle.setFixedWidth(80)
         self.controls_toggle.toggled.connect(self._on_controls_toggled)
+
+        # A click leaves the focus where it is, so the keys keep their meaning.
+        for button in (
+            self.start_button,
+            self.pause_button,
+            self.reset_button,
+            self.step_back_button,
+            self.step_forward_button,
+            self.benchmark_button,
+        ):
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         # Add to layout
         layout.addWidget(self.start_button)
@@ -388,7 +485,6 @@ class CompareView(QWidget):
         self.benchmark_button.clicked.connect(self._on_benchmark_clicked)
 
         _cap_card_height(card)
-        self._update_transport_capabilities()
         return card
 
 
@@ -451,27 +547,27 @@ class CompareView(QWidget):
         idx = self.preset_combo.findData(preset_key)
         if idx >= 0:
             self.preset_combo.setCurrentIndex(idx)
-            self._current_preset = str(preset_key)
 
         seed = self._settings.value("compare/seed", "")
         if seed not in (None, ""):
-            self.seed_edit.setText(str(seed))
+            automatic = read_int(self._settings, "compare/seed_automatic", 0)
+            self._seed.restore(str(seed), bool(automatic))
 
         left_algo = self._settings.value("compare/left", self._left.name)
         right_algo = self._settings.value("compare/right", self._right.name)
         self._set_combo_value(self.left_combo, left_algo)
         self._set_combo_value(self.right_combo, right_algo)
 
-        fps = int(self._settings.value("compare/fps", 24))
+        fps = read_int(self._settings, "compare/fps", 24)
         self._sync_fps(fps)
 
-        show_values = bool(int(self._settings.value("compare/show_values", 0)))
+        show_values = bool(read_int(self._settings, "compare/show_values", 0))
         self.show_values_check.setChecked(show_values)
         for state in (self._left, self._right):
             state.pane.set_show_values(show_values)
 
-        left_hud = bool(int(self._settings.value("compare/left/hud_visible", 1)))
-        right_hud = bool(int(self._settings.value("compare/right/hud_visible", 1)))
+        left_hud = bool(read_int(self._settings, "compare/left/hud_visible", 1))
+        right_hud = bool(read_int(self._settings, "compare/right/hud_visible", 1))
 
         for state, hud_visible in ((self._left, left_hud), (self._right, right_hud)):
             state.details_button.blockSignals(True)
@@ -504,14 +600,16 @@ class CompareView(QWidget):
         self._controller.left = self._left.transport
         self._controller.right = self._right.transport
 
-    def _update_transport_capabilities(self) -> None:
-        if not hasattr(self, "step_back_button"):
-            return
-        can_step_back = all(
-            state.transport.capabilities().get("step_back", False)
-            for state in (self._left, self._right)
-        )
-        self.step_back_button.setEnabled(can_step_back)
+    def _sync_controls(self, _change: object = None) -> None:
+        """Enable what the panes allow, by the rules of the Single Visualizer."""
+        idle = not self._controller.is_running()
+        fields = (self.array_edit, self.preset_combo, self.seed_edit, self.generate_button)
+        if not idle and self.focusWidget() in fields:
+            self.setFocus()  # Qt would hand the focus to Start, and Space would press it
+        for field in fields:
+            field.setEnabled(idle)
+        panes = (self._left.pane, self._right.pane)
+        self.step_back_button.setEnabled(any(pane.step_index() for pane in panes))
 
     def _apply_theme_to_panes(self, theme: str) -> None:
         for viz in (self._left.visualizer, self._right.visualizer):
@@ -545,45 +643,6 @@ class CompareView(QWidget):
         self.controls_toggle.setText("▲ Show" if hidden else "▼ Hide")
         self.controls_toggle.setToolTip("Show dataset controls" if hidden else "Hide dataset controls")
 
-
-    def _mark_dataset_dirty(self) -> None:
-        """Mark dataset as needing regeneration and start debounce timer for auto-apply."""
-        self._dataset_ready = False
-        self._current_array = None
-        # Restart the debounce timer - will auto-apply after user stops typing
-        self._input_debounce_timer.start()
-
-    def _on_preset_or_seed_changed(self) -> None:
-        """Handle preset or seed changes - auto-generate after debounce."""
-        self._dataset_ready = False
-        self._current_array = None
-        # Restart the debounce timer - will auto-generate after user stops typing
-        self._input_debounce_timer.start()
-
-    def _try_auto_apply_input(self) -> None:
-        """Attempt to parse and apply the current input text automatically."""
-        # Check if we should use manual input or generate from preset
-        text = self.array_edit.text().strip()
-        if text:
-            # User typed manual input - use it
-            try:
-                parsed = self._parse_array_input()
-                if parsed and len(parsed) > 0:
-                    # Mark as custom input (no preset/seed)
-                    self._current_preset = "custom"
-                    self._current_seed = None
-                    self._apply_array(parsed)
-                    self._dataset_ready = True
-            except (ValueError, TypeError):
-                # Invalid input, do nothing
-                pass
-        else:
-            # No manual input - generate from preset/seed
-            try:
-                self._on_generate_clicked()
-            except Exception:
-                # Generation failed, do nothing
-                pass
 
     # ------------------------------------------------------------------ slots --
 
@@ -662,8 +721,7 @@ class CompareView(QWidget):
 
         viz.mousePressEvent = handle_mouse_press
 
-        pane = viz.pane
-        pane.finished.connect(lambda: self._on_pane_finished(viz))
+        self._follow(viz)
 
         # Restore the active/inactive pane border on the fresh visualizer —
         # the old widget carried the styleSheet, the replacement starts blank
@@ -682,120 +740,52 @@ class CompareView(QWidget):
             lambda checked, st=state: self._on_toggle_details(st, checked)
         )
 
-        if not state.details_button.isChecked():
-            splitter.setSizes([1_000_000, 0])
-            pane.set_hud_visible(True)
-            pane.toggle_details(False)
-        else:
-            pane.set_hud_visible(False)
-            pane.toggle_details(True)
-
-        if self._current_array is not None:
-            viz.prime_external_run(self._current_array)
-            state.transport.set_capability("true_total", state.visualizer.total_steps_known())
-            self._dataset_ready = True
-        else:
-            self._dataset_ready = False
-            state.transport.set_capability("true_total", False)
-        pane.set_show_values(self.show_values_check.isChecked())
         viz.set_fps(self.fps_slider.value())
         theme = self._settings.value("ui/theme", "dark")
         if isinstance(theme, bytes):
             theme = theme.decode()
         viz.apply_theme(theme if isinstance(theme, str) else "dark")
-        self._update_transport_capabilities()
         self._refresh_controller()
+        self._prime_panes()  # another sort is another comparison: both panes start again
 
     def _on_generate_clicked(self) -> None:
-        self._input_debounce_timer.stop()
         try:
-            preset_key = self.preset_combo.currentData()
-            if not isinstance(preset_key, str):
-                preset_key = DEFAULT_PRESET_KEY
-            self._current_preset = preset_key
-            self._settings.setValue("compare/preset", preset_key)
-            seed = self._resolve_seed()
-            rng = random.Random(seed)
-            cfg = self._left.visualizer.cfg
-            array = generate_dataset(
-                preset_key,
-                cfg.default_n,
-                cfg.min_val,
-                cfg.max_val,
-                rng,
-            )
-            self._apply_array(array)
-            self._dataset_ready = True
+            self._generate()
         except Exception as exc:
             self._error(str(exc))
 
-    def _resolve_seed(self) -> int:
-        seed_text = self.seed_edit.text().strip()
-        if seed_text:
-            try:
-                seed = int(seed_text)
-            except ValueError as exc:
-                raise ValueError("Seed must be an integer") from exc
-            if seed < 0:
-                raise ValueError("Seed must be non-negative")
-        else:
-            seed = random.SystemRandom().randint(0, 2**32 - 1)
-            self.seed_edit.setText(str(seed))
-        self._current_seed = seed
+    def _generate(self) -> None:
+        preset_key = self.preset_combo.currentData()
+        if not isinstance(preset_key, str):
+            preset_key = DEFAULT_PRESET_KEY
+        seed = self._seed.take()
+        cfg = self._left.visualizer.cfg
+        array = generate_dataset(
+            preset_key, cfg.default_n, cfg.min_val, cfg.max_val, random.Random(seed)
+        )
+        self._load(Dataset(tuple(array), preset_key, seed))
+        # Saved last, so that a refused request leaves the saved array as it was.
+        self._settings.setValue("compare/preset", preset_key)
         self._settings.setValue("compare/seed", seed)
-        return seed
-
-    def _apply_array(self, array: list[int]) -> None:
-        # Mirroring the dataset must not invalidate it or schedule another run.
-        self._input_debounce_timer.stop()
-        with QSignalBlocker(self.array_edit):
-            self.array_edit.setText(",".join(str(x) for x in array))
-        self._current_array = list(array)
-        for state in (self._left, self._right):
-            state.visualizer.prime_external_run(array)
-            # Update visualizer's preset/seed to match compare window's context
-            state.visualizer._current_preset = self._current_preset
-            state.visualizer._current_seed = self._current_seed
-            state.pane.set_hud_visible(not state.details_button.isChecked())
-            state.pane.toggle_details(state.details_button.isChecked())
-            state.pane.set_show_values(self.show_values_check.isChecked())
-            state.transport.set_capability("true_total", state.visualizer.total_steps_known())
-        self._update_status()
-        self._update_transport_capabilities()
-        self._dataset_ready = True
+        self._settings.setValue("compare/seed_automatic", int(self._seed.automatic))
 
     # Public helper for tests/automation --------------------------------
 
     def prepare_dataset(self, array: list[int]) -> None:
-        self._apply_array(array)
+        self._load(Dataset(tuple(array)))
 
     def toggle_details_for_side(self, side: str, on: bool) -> None:
         state = self._left if side.lower() == "left" else self._right
         state.details_button.setChecked(on)
 
-    def _parse_array_input(self) -> list[int] | None:
-        text = self.array_edit.text().strip()
-        if not text:
-            return None
-        parts = [p for p in text.replace(" ", "").split(",") if p]
-        return [int(p) for p in parts]
-
     def _ensure_dataset(self) -> bool:
-        if self._dataset_ready:
-            return True
-        if self._current_array is None:
-            parsed = self._parse_array_input()
-            if parsed:
-                self._apply_array(parsed)
-            else:
-                # Generation reports input errors itself. Only a successful
-                # application can mark the dataset ready for playback.
-                self._on_generate_clicked()
-                return self._dataset_ready
-        else:
-            self._apply_array(self._current_array)
-        self._dataset_ready = True
-        return True
+        """Use a waiting edit now. Explain it if the text cannot be used."""
+        if not self._dataset_ready:
+            try:
+                self._settle_edit()
+            except ValueError as exc:
+                self._error(str(exc))
+        return self._dataset_ready
 
     def _on_start_clicked(self) -> None:
         if not self._ensure_dataset():
@@ -804,17 +794,13 @@ class CompareView(QWidget):
         self._update_status()
 
     def _on_pause_clicked(self) -> None:
-        self._controller.toggle_pause()
+        # Pausing needs nothing. Going on, or starting, uses what the fields say.
+        if self._controller.is_running() or self._ensure_dataset():
+            self._controller.toggle_pause()
 
     def _on_reset_clicked(self) -> None:
         self._controller.reset()
-        if self._current_array is not None:
-            self._apply_array(self._current_array)
-            return
-        self._dataset_ready = False
-        for state in (self._left, self._right):
-            state.transport.set_capability("true_total", False)
-        self._update_status()
+        self._prime_panes()
 
     def _on_step_forward(self) -> None:
         if not self._ensure_dataset():
@@ -894,22 +880,7 @@ class CompareView(QWidget):
 
         if dialog.exec() != QFileDialog.DialogCode.Accepted:
             return None
-        target = Path(dialog.selectedFiles()[0])
-        if target.suffix.lower() != ".csv":
-            target = target.with_suffix(".csv")
-        if target.exists() and not self._confirm_overwrite(target):
-            return None
-        return target
-
-    def _confirm_overwrite(self, path: Path) -> bool:
-        result = self._show_message(
-            QMessageBox.Icon.Warning,
-            "Overwrite File?",
-            f"{path.name} already exists.\nDo you want to replace it?",
-            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            default=QMessageBox.StandardButton.No,
-        )
-        return result == QMessageBox.StandardButton.Yes
+        return with_ending(self, dialog.selectedFiles()[0], ".csv")
 
     def _show_message(
         self,
@@ -1066,53 +1037,21 @@ class CompareWindow(QMainWindow):
             super().keyPressEvent(event)
             return
 
-        # Make sure dataset is ready before allowing playback commands
-        if (
-            not self._view._dataset_ready
-            and event.key() != Qt.Key.Key_Tab
-            and event.key()
-            in (
-                Qt.Key.Key_Space,
-                Qt.Key.Key_Left,
-                Qt.Key.Key_Right,
-                Qt.Key.Key_Comma,
-                Qt.Key.Key_Period,
-                Qt.Key.Key_Less,
-                Qt.Key.Key_Greater,
-            )
-            and not self._view._ensure_dataset()
-        ):
-            return
-
-        # Get the focused pane
-        focused_state = self._view._left if self._focused_pane == "left" else self._view._right
-
-        # Handle keyboard shortcuts
+        # The keys do what the buttons do.
         if event.key() == Qt.Key.Key_Space:
-            # Toggle play/pause using controller like buttons do
             if self._view._controller.is_running():
                 self._view._controller.toggle_pause()
-            else:
-                # Ensure dataset before playing
-                if self._view._ensure_dataset():
-                    self._view._controller.play()
+            elif self._view._ensure_dataset():
+                self._view._controller.play()
 
         elif event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Comma, Qt.Key.Key_Less):
-            # Step backward - use the same controller as Step button
-            if self._view._ensure_dataset():
-                self._view._controller.step_back()
+            self._view._on_step_back()
 
         elif event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Period, Qt.Key.Key_Greater):
-            # Step forward - use the same controller as Step button
-            if self._view._ensure_dataset():
-                self._view._controller.step_forward()
+            self._view._on_step_forward()
 
         elif event.key() == Qt.Key.Key_R:
-            # Reset using controller like Reset button does
-            self._view._controller.reset()
-            if self._view._current_array is not None:
-                for state in (self._view._left, self._view._right):
-                    state.visualizer.prime_external_run(self._view._current_array)
+            self._view._on_reset_clicked()
 
         elif event.key() == Qt.Key.Key_Tab:
             # Tab to switch focus between panes

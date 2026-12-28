@@ -16,8 +16,13 @@ class CompareController(QObject):
         self.right.play()
 
     def toggle_pause(self) -> None:
-        self.left.toggle_pause()
-        self.right.toggle_pause()
+        """Pause both panes if one of them runs. A jump in one pane pauses only that one."""
+        if self.is_running():
+            self.left.pause()
+            self.right.pause()
+        else:
+            self.left.toggle_pause()
+            self.right.toggle_pause()
 
     def reset(self) -> None:
         self.left.reset()

@@ -1,33 +1,20 @@
-import sys
-
-sys.path.insert(0, "src")
+"""Bubble Sort makes progress with every swap."""
 
 from app.algos.registry import REGISTRY, load_all_algorithms
 
 load_all_algorithms()
 
-# Test if algorithms are actually running backwards
-test_array = [5, 2, 8, 1, 9]
-algo = REGISTRY["Bubble Sort"]
 
-steps = list(algo(list(test_array)))
-print(f"Total steps for Bubble Sort: {len(steps)}")
-print("First 5 steps:")
-for i, step in enumerate(steps[:5]):
-    print(f"  Step {i}: {step.op} at indices {step.indices}")
+def inversions(values):
+    return sum(a > b for i, a in enumerate(values) for b in values[i + 1 :])
 
-# Apply steps one by one
-work_array = list(test_array)
-print(f"\nInitial array: {work_array}")
 
-for i in range(min(3, len(steps))):
-    step = steps[i]
-    if step.op == "compare":
-        print(f"Step {i}: Compare {work_array[step.indices[0]]} and {work_array[step.indices[1]]}")
-    elif step.op == "swap":
-        a, b = step.indices
-        work_array[a], work_array[b] = work_array[b], work_array[a]
-        print(f"Step {i}: Swap indices {a} and {b} -> {work_array}")
-
-print("\nIf array progresses towards sorted, algorithm is working correctly.")
-print("If array gets more scrambled, there's a problem.")
+def test_each_swap_removes_one_inversion():
+    values = [5, 2, 8, 1, 9]
+    for step in REGISTRY["Bubble Sort"](list(values)):
+        if step.op == "swap":
+            before = inversions(values)
+            a, b = step.indices
+            values[a], values[b] = values[b], values[a]
+            assert inversions(values) == before - 1
+    assert inversions(values) == 0

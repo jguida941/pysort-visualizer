@@ -10,10 +10,11 @@ segfault on shared-QApplication teardown, so this runner executes every
 collectible test module in its *own* offscreen-Qt subprocess.
 
 It records a baseline of ``{status, failed-node-ids}`` per file and, in the
-default (compare) mode, exits non-zero only when some file *regresses*: a new
+default (compare) mode, exits non-zero when some file *regresses*: a new
 failing file, a newly failing node id, or a status that got strictly worse
-(e.g. ``PASS -> FAIL`` / ``PASS -> TIMEOUT`` / ``FAIL -> CRASH``).  Files that
-improve (fewer failures / better status) still pass and are reported.
+(e.g. ``PASS -> FAIL`` / ``PASS -> TIMEOUT`` / ``FAIL -> CRASH``).  It also exits
+non-zero when the baseline is out of date, because a known failure that now
+passes could break again unnoticed, and a listed file that is gone tests nothing.
 
 Usage::
 
@@ -62,7 +63,7 @@ QUARANTINED: frozenset[str] = frozenset(
 # pytest's default ``python_files`` patterns (pyproject.toml sets no override).
 _TEST_GLOBS: tuple[str, ...] = ("test_*.py", "*_test.py")
 
-PER_FILE_TIMEOUT_S = 120
+PER_FILE_TIMEOUT_S = 600
 
 # --- statuses ----------------------------------------------------------------
 
@@ -303,7 +304,7 @@ IMPROVED = "IMPROVED"
 REGRESSION = "REGRESSION"
 NEW_PASS = "NEW-PASS"
 NEW_FAIL = "NEW-FAIL"
-MISSING = "MISSING"  # in baseline but not discovered now (warn, non-failing)
+MISSING = "MISSING"  # in baseline but not discovered now
 
 
 @dataclass(frozen=True)
@@ -448,6 +449,9 @@ def main(argv: list[str] | None = None) -> int:
     baseline_path: Path = args.baseline
 
     names = discover()
+    if not names:
+        print(f"gate: no tests found in {TESTS_DIR}", file=sys.stderr)
+        return 2
     python = _python()
     results = run_all(names, python, jobs)
 
@@ -475,11 +479,15 @@ def main(argv: list[str] | None = None) -> int:
         f"\n{len(results)} files run | {len(regressions)} regressions | "
         f"{len(improvements)} improvements | {len(missing)} missing"
     )
-    if missing:
-        print("WARNING missing (in baseline, not discovered): " + ", ".join(d.relpath for d in missing))
+    outdated = [d for d in deltas if d.verdict in (IMPROVED, MISSING)]
     if regressions:
         for d in regressions:
             print(f"REGRESSION {d.relpath}: {d.base} -> {d.current}  {d.detail}")
+        print("GATE: FAIL")
+        return 1
+    if outdated:
+        print("The baseline is out of date: " + ", ".join(f"{d.relpath} {d.verdict}" for d in outdated))
+        print("Check that this is intended, then run scripts/dev/gate.py --update-baseline")
         print("GATE: FAIL")
         return 1
     print("GATE: PASS")

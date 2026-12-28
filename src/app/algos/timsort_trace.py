@@ -12,7 +12,7 @@ def _insertion_sort_section(a: list[int], start: int, end: int) -> Iterator[Step
         yield Step("key", (i,), key)
         j = i - 1
         while j >= start:
-            yield Step("compare", (j, j + 1))
+            yield Step("compare", (j, j + 1), (a[j], key))
             if a[j] <= key:
                 break
             a[j + 1] = a[j]
@@ -65,14 +65,14 @@ def _merge_sections(a: list[int], start: int, mid: int, end: int) -> Iterator[St
         stable=True,
         in_place=False,
         comparison=True,
-        complexity={"best": "O(n)", "avg": "O(n log n)", "worst": "O(n log n)"},
+        complexity={"best": "O(n log n)", "avg": "O(n log n)", "worst": "O(n log n)"},
         description=(
-            "Approximates Python's Timsort: detects natural runs, extends them with "
-            "insertion sort, then merges using a stack discipline."
+            "Shows the main idea of Python's Timsort: insertion sort orders blocks of up "
+            "to 32 values, then neighboring blocks merge."
         ),
         notes=(
             "Stable",
-            "Runs are at least MIN_RUN=32 elements",
+            "Blocks have a fixed size. Python's own sort looks for runs that are already sorted",
             "Great for showcasing real-world hybrid sorting",
         ),
     )

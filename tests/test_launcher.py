@@ -23,13 +23,6 @@ from app.ui_shared.marquee import SortingMarquee
 load_all_algorithms()
 
 
-@pytest.fixture(scope="session")
-def qapp() -> Generator[QApplication, None, None]:
-    instance = QApplication.instance()
-    app = instance if isinstance(instance, QApplication) else QApplication([])
-    yield app
-
-
 @pytest.fixture()
 def clean_settings() -> Generator[QSettings, None, None]:
     """Snapshot and restore the QSettings keys the launcher reads/writes."""

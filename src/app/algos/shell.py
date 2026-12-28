@@ -36,7 +36,7 @@ def shell_sort(a: list[int]) -> Iterator[Step]:
             yield Step("key", (i,), key)
             j = i
             while j >= gap:
-                yield Step("compare", (j - gap, j))
+                yield Step("compare", (j - gap, j), (a[j - gap], key))
                 if a[j - gap] <= key:
                     break
                 a[j] = a[j - gap]

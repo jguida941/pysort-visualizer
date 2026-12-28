@@ -1,46 +1,60 @@
-import sys
+"""The keys of the Compare window move both panes together."""
 
-from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import QApplication
+import pytest
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtTest import QTest
 
-from app.algos.registry import load_all_algorithms
 from app.ui_compare.window import CompareWindow
 
-load_all_algorithms()
 
-app = QApplication(sys.argv)
-window = CompareWindow()
-window.show()
+@pytest.fixture
+def window(qapp, tmp_path, monkeypatch):
+    def settings(*_args):
+        return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
 
-# Test keyboard shortcuts
-print("Testing keyboard shortcuts in Compare Mode:")
-print("=" * 60)
-
-
-# Check if window handles key events
-def test_key(key, name):
-    event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
-    result = window.keyPressEvent(event) if hasattr(window, "keyPressEvent") else None
-    if result is None:
-        print(f"❌ {name} key: No keyPressEvent handler found")
-    else:
-        print(f"✅ {name} key: Handler exists")
+    monkeypatch.setattr("app.core.base.QSettings", settings)
+    monkeypatch.setattr("app.ui_compare.window.QSettings", settings)
+    window = CompareWindow()
+    window.show()
+    window.centralWidget().array_edit.setText("4,3,2,1")
+    window.setFocus()
+    yield window
+    window.close()
 
 
-# Common playback shortcuts
-test_key(Qt.Key.Key_Space, "Space (play/pause)")
-test_key(Qt.Key.Key_Left, "Left arrow (step back)")
-test_key(Qt.Key.Key_Right, "Right arrow (step forward)")
-test_key(Qt.Key.Key_Comma, "< key (step back)")
-test_key(Qt.Key.Key_Period, "> key (step forward)")
-test_key(Qt.Key.Key_R, "R (reset)")
+def positions(window):
+    view = window.centralWidget()
+    return view.left_pane.step_index(), view.right_pane.step_index()
 
-# Check for shortcut actions in menus
-if hasattr(window, "menuBar"):
-    print("\nMenu shortcuts:")
-    for action in window.menuBar().actions():
-        if action.shortcut():
-            print(f"  {action.text()}: {action.shortcut().toString()}")
 
-app.quit()
+@pytest.mark.parametrize("forward", [Qt.Key.Key_Right, Qt.Key.Key_Period, Qt.Key.Key_Greater])
+@pytest.mark.parametrize("back", [Qt.Key.Key_Left, Qt.Key.Key_Comma, Qt.Key.Key_Less])
+def test_the_step_keys(window, forward, back):
+    QTest.keyClick(window, forward)
+    QTest.keyClick(window, forward)
+    assert positions(window) == (2, 2)
+    QTest.keyClick(window, back)
+    assert positions(window) == (1, 1)
+
+
+def test_space_plays_and_pauses(window):
+    controller = window.centralWidget()._controller
+    QTest.keyClick(window, Qt.Key.Key_Space)
+    assert controller.is_running()
+    QTest.keyClick(window, Qt.Key.Key_Space)
+    assert not controller.is_running()
+
+
+def test_r_goes_back_to_the_start(window):
+    QTest.keyClick(window, Qt.Key.Key_Right)
+    QTest.keyClick(window, Qt.Key.Key_R)
+    assert positions(window) == (0, 0)
+
+
+def test_a_click_chooses_the_pane(window):
+    for side in ("right", "left"):
+        QTest.mouseClick(
+            getattr(window.centralWidget(), f"{side}_pane").visualizer.canvas,
+            Qt.MouseButton.LeftButton,
+        )
+        assert window._focused_pane == side

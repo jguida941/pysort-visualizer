@@ -8,7 +8,7 @@ duplicates so we can spot mismatches between theoretical expectations and what
 the generators emit.
 
 Example:
-    python scripts/verify_metrics.py --preset reverse_run --seed 34554345 34554346
+    python scripts/dev/verify_metrics.py --preset reverse_run --seed 34554345 34554346
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import random
+import sys
 from pathlib import Path
 
 from app.algos.registry import REGISTRY, load_all_algorithms
@@ -53,8 +54,8 @@ def run_verification(
             try:
                 for step in algo(working):
                     rows.append(step)
-            except Exception as exc:  # pragma: no cover - defensive
-                error = str(exc)
+            except (Exception, SystemExit) as exc:  # pragma: no cover - defensive
+                error = f"{type(exc).__name__}: {exc}"
             metrics = measure_algorithm(rows)
             results.append(
                 {
@@ -71,7 +72,7 @@ def run_verification(
                     "duration_visual_ms": "",
                     "duration_wall_ms": "",
                     "sorted": int(working == expected),
-                    "error": error or "",
+                    "error": error,  # None when the sort came to its end
                     "duplicates": duplicates,
                     "inversions": inversions,
                     "confirms": metrics["confirms"],
@@ -177,6 +178,13 @@ def main() -> None:
     if args.csv:
         write_csv(all_rows, args.csv)
         print(f"Wrote {len(all_rows)} rows to {args.csv}")
+
+    failed = [row for row in all_rows if row["error"] is not None or not row["sorted"]]
+    for row in failed:
+        reason = row["error"] or "the result is not sorted"
+        print(f"{row['algo']} (preset={row['preset']} seed={row['seed']}): {reason}", file=sys.stderr)
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

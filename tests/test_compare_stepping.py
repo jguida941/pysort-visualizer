@@ -35,11 +35,12 @@ class TestCompareModeStepping(unittest.TestCase):
     def test_step_buttons_use_controller(self):
         """Test that Step buttons use controller methods."""
         # Test step forward button
-        self.view._on_step_forward()
+        self.view.step_forward_button.click()
         self.view._controller.step_forward.assert_called_once()
 
         # Test step back button
-        self.view._on_step_back()
+        self.view.step_back_button.setEnabled(True)  # as after a real step
+        self.view.step_back_button.click()
         self.view._controller.step_back.assert_called_once()
 
     def test_arrow_keys_use_controller(self):
@@ -88,11 +89,11 @@ class TestCompareModeStepping(unittest.TestCase):
     def test_play_pause_buttons_use_controller(self):
         """Test that Play/Pause buttons use controller methods."""
         # Test start button
-        self.view._on_start_clicked()
+        self.view.start_button.click()
         self.view._controller.play.assert_called_once()
 
         # Test pause button
-        self.view._on_pause_clicked()
+        self.view.pause_button.click()
         self.view._controller.toggle_pause.assert_called_once()
 
     def test_reset_button_uses_controller(self):
@@ -101,7 +102,7 @@ class TestCompareModeStepping(unittest.TestCase):
         self.view._left = MagicMock()
         self.view._right = MagicMock()
 
-        self.view._on_reset_clicked()
+        self.view.reset_button.click()
         self.view._controller.reset.assert_called_once()
 
     def test_controller_coordinates_both_panes(self):

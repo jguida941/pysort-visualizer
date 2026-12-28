@@ -46,10 +46,11 @@ from PyQt6.QtWidgets import (
 
 from app.algos.registry import load_all_algorithms
 from app.ui_shared.app_icon import build_app_icon
-from app.ui_shared.constants import APP_DOMAIN, APP_NAME, ORG_NAME
+from app.ui_shared.constants import APP_NAME, ORG_NAME
 from app.ui_shared.design_system import Theme, theme_for_settings
 from app.ui_shared.marquee import SortingMarquee
 from app.ui_shared.professional_theme import apply_app_theme
+from app.ui_shared.settings import adopt_domain_settings, has_session, set_app_identity
 
 load_all_algorithms()
 
@@ -362,6 +363,7 @@ class LauncherWindow(QMainWindow):
         cards.addWidget(self._compare_card)
         cards.addStretch(1)
         col.addLayout(cards)
+        self._column = col
 
         # Staggered ModeCard entrance (§S1.10c). Per-card QGraphicsOpacityEffect
         # seeded 0.0 (the effect defaults to 0.7 — doc caveat, else the cards
@@ -387,6 +389,7 @@ class LauncherWindow(QMainWindow):
             rise.setEasingCurve(QEasingCurve.Type.OutCubic)
             group.addAnimation(fade)
             group.addAnimation(rise)
+            group.finished.connect(self._place_content)
             self._card_effects.append(effect)
             self._card_anims.append(group)
             self._card_rises.append(rise)
@@ -415,10 +418,7 @@ class LauncherWindow(QMainWindow):
         self._resume_button = QPushButton("Resume last session")
         self._resume_button.setFlat(True)
         self._resume_button.clicked.connect(self._launch_single)
-        has_session = self._settings.contains("viz/last_input") or self._settings.contains(
-            "viz/preset"
-        )
-        self._resume_button.setVisible(has_session)
+        self._resume_button.setVisible(has_session(self._settings))
         footer.addWidget(self._resume_button)
 
         footer.addStretch(1)
@@ -483,6 +483,11 @@ class LauncherWindow(QMainWindow):
         self._credit_rise.setStartValue(QPoint(rest.x(), rest.y() + self.CREDIT_RISE_PX))
         self._credit_rise.setEndValue(rest)
         self._credit_anim.start()
+
+    def _place_content(self) -> None:
+        """Lay the column out again: an animation ends where its widget was when it began."""
+        self._column.invalidate()
+        self._column.activate()
 
     def _start_card_animation(self, index: int) -> None:
         # Rise into the card's laid-out rest position (known post-show), fading
@@ -552,6 +557,7 @@ class LauncherWindow(QMainWindow):
         # local palette + marquee to the stored literal before re-showing (the
         # app-wide sheet was already updated by the child's apply_theme).
         self._sync_theme_from_settings()
+        self._resume_button.setVisible(has_session(self._settings))
         self.show()
         self.raise_()
         self.activateWindow()
@@ -569,9 +575,8 @@ class LauncherWindow(QMainWindow):
 
 def main() -> None:
     app = QApplication(sys.argv)
-    app.setOrganizationDomain(APP_DOMAIN)
-    app.setOrganizationName(ORG_NAME)
-    app.setApplicationName(APP_NAME)
+    set_app_identity(app)
+    adopt_domain_settings()
     app.setApplicationVersion("1.1.0")
     app.setWindowIcon(build_app_icon())
 

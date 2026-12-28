@@ -16,7 +16,7 @@ load_all_algorithms()
 
 
 def test_keyboard_shortcuts():
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
     window = CompareWindow()
     window.show()
 

@@ -109,7 +109,7 @@ def insertion_sort(a: list[int]) -> Iterator[Step]:
 
         # Shift elements greater than key to the right
         while j >= 0:
-            yield Step("compare", (j, i))
+            yield Step("compare", (j, i), (a[j], key))
             if a[j] <= key:
                 # Found the correct position, stop shifting
                 break

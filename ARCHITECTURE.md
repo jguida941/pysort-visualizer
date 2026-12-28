@@ -13,6 +13,22 @@ A sort is a Python generator that mutates a working copy of the input and yields
 - **Single Visualizer** hosts one visualizer. Selecting an algorithm in the sidebar changes the active generator and its details. [Single window](src/app/ui_single/window.py)
 - **Compare Mode** gives each pane a copy of the same input. A shared controller sends play, pause, reset, and step commands to both. Each pane keeps its own generator, position, and counters, so one sort can finish while the other continues. [Compare window](src/app/ui_compare/window.py) · [Controller](src/app/ui_compare/controller.py) · [Pane interface](src/app/ui_shared/pane.py)
 
+## Who owns what
+
+Each fact about a run has one owner. Other parts read it from there and keep no copy.
+
+| Fact | Owner |
+| --- | --- |
+| The array with its preset and seed | `Dataset`. It is replaced as a whole and never changed. [Run and dataset](src/app/core/run.py) |
+| The steps, the position on screen, and the array, counters, highlights and narration at that position | `Run`. A new dataset or another algorithm makes a new run, so nothing from an earlier run can reach the screen. [Run and dataset](src/app/core/run.py) |
+| Whether playback is running, and at which speed | `Player`. The controls follow its signals. [Player](src/app/core/player.py) |
+| An edit in the data fields that is not on screen yet | `PendingEdit`. Play and Step use a waiting edit at once. Otherwise it is applied after a pause in typing. [Pending edit](src/app/ui_shared/pending_edit.py) |
+| The seed for the next generated array | `SeedField`. Both modes use it. [Seed field](src/app/ui_shared/seed_field.py) |
+| The array that both Compare panes show | The Compare view. It gives both panes each new dataset together. [Compare window](src/app/ui_compare/window.py) |
+| Where settings are saved | `set_app_identity`. [Settings](src/app/ui_shared/settings.py) |
+
+Exports work from a copy of the run that was on screen when **Export** was chosen. [Exporters](src/app/core/export.py)
+
 ## Where to make a change
 
 | Change | Start here |
@@ -22,6 +38,6 @@ A sort is a Python generator that mutates a working copy of the input and yields
 | Change colors or spacing | The design system defines the palette and shared tokens. The stylesheet applies them to Qt widgets. [Design system](src/app/ui_shared/design_system.py) · [Stylesheet](src/app/ui_shared/professional_theme.py) |
 | Change playback defaults | `VizConfig` sets the array bounds, FPS range, and checkpoint interval. It reads `config/` keys from Qt settings, then checks corresponding `SORT_VIZ_*` environment variables for unset keys. [Configuration](src/app/core/base.py) |
 
-The [native radix experiment](native/radix_simd.cpp) is a standalone NEON prototype. The GUI uses the [Python implementation](src/app/algos/radix_lsd.py).
+The GUI sorts with the [Python radix implementation](src/app/algos/radix_lsd.py). The [NEON prototype](native/radix_simd.cpp) next to it is unused: it filters small primes and does not sort.
 
 [Development setup and checks](docs/development.md) · [Algorithm catalog](docs/algorithms.md)

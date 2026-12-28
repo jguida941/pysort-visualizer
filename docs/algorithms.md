@@ -24,4 +24,6 @@ Here `n` is the input length. For Bucket Sort, `k` is the number of buckets and 
 
 ¹ The Details pane labels Counting Sort stable. Its counting pass visits the input in reverse and fills each key’s positions from left to right. That reverses ties, which look identical in an integer trace. [Counting Sort implementation](../src/app/algos/counting.py)
 
+PySort counts the comparisons that a run shows. Those inside Python’s own sort are not among them: Bucket Sort uses it for each bucket, and Counting Sort uses it for a wide value range.
+
 [Algorithm implementations](../src/app/algos/) · [Screenshots of four runs](gallery.md#four-sorts-on-the-same-input)

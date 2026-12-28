@@ -154,6 +154,7 @@ class Player(QObject):
         logical_elapsed_updated(float): Emitted with deterministic logical time
         finished(): Emitted when all steps are completed
         backpressure(dict): Emitted when rate limits are hit (with details)
+        running_changed(bool): Emitted when playback starts or stops, whatever the cause
 
     Example:
         >>> def step_forward():
@@ -182,6 +183,7 @@ class Player(QObject):
     logical_elapsed_updated = pyqtSignal(float)  # Deterministic step time (Σ 1/fps)
     finished = pyqtSignal()                # Emitted when algorithm completes
     backpressure = pyqtSignal(dict)        # Emitted when rate limits are hit
+    running_changed = pyqtSignal(bool)     # Emitted when playback starts or stops
 
     def __init__(
         self,
@@ -292,6 +294,7 @@ class Player(QObject):
             - The actual FPS may be lower if step generation is too slow
         """
         fps = max(1, int(fps))
+        self._restart_clock()  # the steps so far were due at the old rate
         self._visual_fps = fps
         self._interval_ms = max(1, int(1000 / fps))
         if self._timer.isActive():
@@ -374,11 +377,11 @@ class Player(QObject):
             return
         if self._visual_fps <= 0:
             self.set_visual_fps(24)
-        self._clock_anchor = perf_counter()
+        self._restart_clock()
         self._window_start = self._clock_anchor
         self._stopwatch.start()
         self._timer.start(self._interval_ms)
-        self._running = True
+        self._set_running(True)
         self.elapsed_updated.emit(self.elapsed_seconds())
 
     def pause(self) -> None:
@@ -393,7 +396,7 @@ class Player(QObject):
             return
         self._timer.stop()
         self._stopwatch.pause()
-        self._running = False
+        self._set_running(False)
         self.elapsed_updated.emit(self.elapsed_seconds())
 
     def toggle_pause(self) -> None:
@@ -463,7 +466,7 @@ class Player(QObject):
             self._logical_accum = 0.0
             self._step_durations.clear()
 
-        self._frames = target
+        self._restart_clock()
         self._completed = False
         self.logical_elapsed_updated.emit(self.logical_seconds())
 
@@ -507,6 +510,16 @@ class Player(QObject):
             self.logical_elapsed_updated.emit(self.logical_seconds())
 
     # ------------------------------------------------------------------ internals
+
+    def _set_running(self, running: bool) -> None:
+        if self._running != running:
+            self._running = running
+            self.running_changed.emit(running)
+
+    def _restart_clock(self) -> None:
+        """Count the frames that are due from now on, at the present rate."""
+        self._clock_anchor = perf_counter()
+        self._frames = 0
 
     def _on_tick(self) -> None:
         """Handle timer tick for frame-accurate playback.
@@ -659,8 +672,8 @@ class Player(QObject):
             return  # Already finished, don't double-trigger
         self._timer.stop()
         self._stopwatch.stop()
-        self._running = False
         self._completed = True
+        self._set_running(False)
         self._after_finish_cb()  # Call user callback first
         self.finished.emit()
         self.elapsed_updated.emit(self.elapsed_seconds())

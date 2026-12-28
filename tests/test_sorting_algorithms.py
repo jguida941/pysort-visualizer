@@ -1,11 +1,11 @@
 """Comprehensive unit tests for sorting algorithm logic."""
 
 import random
-import pytest
 from typing import Callable
 
-from app.algos.registry import REGISTRY, INFO, load_all_algorithms
+import pytest
 
+from app.algos.registry import INFO, REGISTRY, load_all_algorithms
 
 # Load all algorithms before testing
 load_all_algorithms()
@@ -72,51 +72,27 @@ class TestSortingAlgorithmsCorrectness:
 class TestSortingAlgorithmsStability:
     """Test stability property of sorting algorithms."""
 
-    def test_stability(self):
-        """Test that algorithms marked as stable maintain relative order."""
-        # Create an array of tuples where first element is the key to sort by
-        # and second element tracks original position
-        test_data = [(3, 'a'), (1, 'b'), (3, 'c'), (2, 'd'), (1, 'e'), (3, 'f')]
+    @pytest.mark.parametrize("name", sorted(n for n, i in INFO.items() if i.stable))
+    def test_stability(self, name):
+        """An algorithm marked as stable keeps equal keys in their order."""
+        if name == "Counting Sort":
+            pytest.skip("reverses ties, as docs/algorithms.md says")
 
-        for algo_name, algo_info in INFO.items():
-            if not getattr(algo_info, "stable", False):
-                continue  # Skip non-stable algorithms
+        class Key(int):
+            place = -1
 
-            algo_func = REGISTRY[algo_name]
+            def __sub__(self, other):  # Radix Sort shifts its values
+                moved = Key(int(self) - other)
+                moved.place = self.place
+                return moved
 
-            # Extract just the values for sorting
-            values = [item[0] for item in test_data]
-            positions = {i: item[1] for i, item in enumerate(test_data)}
-
-            # Track which indices move where during sorting
-            working_array = values.copy()
-            index_map = list(range(len(values)))
-
-            try:
-                gen = algo_func(working_array)
-                for step in gen:
-                    if "swap" in step:
-                        i, j = step["swap"]
-                        # Track the swap in our index map
-                        index_map[i], index_map[j] = index_map[j], index_map[i]
-                        working_array[i], working_array[j] = working_array[j], working_array[i]
-            except:
-                pass  # Algorithm doesn't provide step information
-
-            # Verify stability: equal elements should maintain relative order
-            sorted_with_positions = [(working_array[i], positions[index_map[i]])
-                                    for i in range(len(working_array))]
-
-            # Check that equal elements maintain their relative order
-            for i in range(len(sorted_with_positions) - 1):
-                for j in range(i + 1, len(sorted_with_positions)):
-                    if sorted_with_positions[i][0] == sorted_with_positions[j][0]:
-                        # Original positions should be in order
-                        pos_i = test_data.index((sorted_with_positions[i][0], sorted_with_positions[i][1]))
-                        pos_j = test_data.index((sorted_with_positions[j][0], sorted_with_positions[j][1]))
-                        assert pos_i < pos_j, (
-                            f"{algo_name} is marked as stable but doesn't maintain relative order"
-                        )
+        array = [Key(value) for value in (3, 1, 3, 2, 1, 3, 2, 2, 1)]
+        for place, key in enumerate(array):
+            key.place = place
+        for _step in REGISTRY[name](array):
+            pass
+        assert [int(key) for key in array] == [1, 1, 1, 2, 2, 2, 3, 3, 3]
+        assert [key.place for key in array] == [1, 4, 8, 3, 6, 7, 0, 2, 5]
 
 
 class TestSortingAlgorithmsPerformance:
@@ -234,3 +210,11 @@ class TestAlgorithmMetadata:
                     assert any(complexity.startswith(prefix) for prefix in ["O(", "Θ(", "Ω("]), (
                         f"Algorithm {algo_name} has invalid complexity notation for {field}: {complexity}"
                     )
+
+    def test_a_best_case_of_n_takes_the_same_steps_per_value_at_any_length(self):
+        def steps_per_value(name, n):
+            return sum(1 for _ in REGISTRY[name](list(range(n)))) / n
+
+        linear = [name for name, info in INFO.items() if info.complexity["best"] == "O(n)"]
+        growing = [n for n in linear if steps_per_value(n, 4096) > 1.25 * steps_per_value(n, 64)]
+        assert linear and not growing

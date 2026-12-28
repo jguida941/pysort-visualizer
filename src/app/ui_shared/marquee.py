@@ -88,7 +88,8 @@ class SortingMarquee(QWidget):
         self.update()
 
     def _restart(self) -> None:
-        if not self.isVisible():
+        # Showing the strip again during the pause starts a second one.
+        if not self.isVisible() or self._timer.isActive():
             return
         self._rng.shuffle(self._values)
         self._generator = self._new_generator()

@@ -40,13 +40,6 @@ load_all_algorithms()
 SRC_ROOT = Path(__file__).resolve().parent.parent / "src"
 
 
-@pytest.fixture(scope="session")
-def qapp() -> Generator[QApplication, None, None]:
-    instance = QApplication.instance()
-    app = instance if isinstance(instance, QApplication) else QApplication([])
-    yield app
-
-
 @pytest.fixture()
 def clean_settings() -> Generator[QSettings, None, None]:
     """Snapshot and restore the QSettings keys these invariants touch."""

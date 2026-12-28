@@ -22,6 +22,7 @@ class Pane(QObject):
     ) -> None:
         super().__init__(visualizer)
         self.visualizer = visualizer
+        self._total_steps = total_steps
         self._details_visible = False
         self._hud_visible = True
         self._show_values = bool(getattr(visualizer, "show_values", lambda: False)())
@@ -40,6 +41,7 @@ class Pane(QObject):
         self.elapsed_updated = self.player.elapsed_updated
         self.logical_elapsed_updated = self.player.logical_elapsed_updated
         self.finished = self.player.finished
+        self.running_changed = self.player.running_changed
         self.backpressure = self.player.backpressure
 
     # ------------------------------------------------------------------ capabilities
@@ -82,6 +84,10 @@ class Pane(QObject):
 
     def step_index(self) -> int:
         return self.player.step_index
+
+    def total_steps(self) -> int:
+        """The number of steps in the run, or 0 while it is not known."""
+        return self._total_steps()
 
     def elapsed_seconds(self) -> float:
         return self.player.elapsed_seconds()

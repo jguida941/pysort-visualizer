@@ -11,28 +11,31 @@
     },
     "tests/test_all_algos.py": {
       "failed": [],
-      "status": "NOTESTS"
+      "status": "PASS"
     },
     "tests/test_all_fixes.py": {
       "failed": [],
       "status": "PASS"
     },
-    "tests/test_arrow_completion.py": {
-      "failed": [
-        "tests/test_arrow_completion.py::test_arrow_completion"
-      ],
-      "status": "FAIL"
+    "tests/test_benchmark_timing.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_canvas_picture.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_capture_media.py": {
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_compare_integration.py": {
-      "failed": [
-        "tests/test_compare_integration.py::TestCompareController::test_controller_initialization",
-        "tests/test_compare_integration.py::TestCompareController::test_controller_pause_toggle",
-        "tests/test_compare_integration.py::TestCompareController::test_controller_play_both_panes",
-        "tests/test_compare_integration.py::TestCompareController::test_controller_reset",
-        "tests/test_compare_integration.py::TestErrorHandling::test_empty_algorithm_selection",
-        "tests/test_compare_integration.py::TestErrorHandling::test_invalid_seed_input"
-      ],
-      "status": "FAIL"
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_compare_run_state.py": {
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_compare_shortcuts.py": {
       "failed": [],
@@ -43,16 +46,22 @@
       "status": "PASS"
     },
     "tests/test_compare_stepping.py": {
-      "failed": [
-        "tests/test_compare_stepping.py::TestCompareModeStepping::test_time_sync_on_step"
-      ],
-      "status": "FAIL"
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_compare_view.py": {
       "failed": [],
       "status": "PASS"
     },
+    "tests/test_configuration.py": {
+      "failed": [],
+      "status": "PASS"
+    },
     "tests/test_export_serialization.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_gate.py": {
       "failed": [],
       "status": "PASS"
     },
@@ -68,12 +77,6 @@
       "failed": [],
       "status": "PASS"
     },
-    "tests/test_no_restart_at_end.py": {
-      "failed": [
-        "tests/test_no_restart_at_end.py::test_no_restart_at_end"
-      ],
-      "status": "FAIL"
-    },
     "tests/test_player.py": {
       "failed": [],
       "status": "PASS"
@@ -87,21 +90,24 @@
       "status": "PASS"
     },
     "tests/test_private_guard.py": {
-      "failed": [
-        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path32]",
-        "tests/test_private_guard.py::test_tests_do_not_touch_privates[path8]"
-      ],
-      "status": "FAIL"
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_registry_validation.py": {
       "failed": [],
       "status": "PASS"
     },
+    "tests/test_run_narration.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_saved_session.py": {
+      "failed": [],
+      "status": "PASS"
+    },
     "tests/test_shortcuts.py": {
-      "failed": [
-        "tests/test_shortcuts.py::test_key"
-      ],
-      "status": "FAIL"
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_sidebar.py": {
       "failed": [],
@@ -111,15 +117,21 @@
       "failed": [],
       "status": "PASS"
     },
+    "tests/test_single_run_state.py": {
+      "failed": [],
+      "status": "PASS"
+    },
     "tests/test_single_timing.py": {
       "failed": [],
       "status": "PASS"
     },
     "tests/test_sorting_algorithms.py": {
-      "failed": [
-        "tests/test_sorting_algorithms.py::TestSortingAlgorithmsStability::test_stability"
-      ],
-      "status": "FAIL"
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_start_script.py": {
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_step_determinism.py": {
       "failed": [],
@@ -127,17 +139,11 @@
     },
     "tests/test_step_direction.py": {
       "failed": [],
-      "status": "NOTESTS"
+      "status": "PASS"
     },
     "tests/test_step_invariants.py": {
       "failed": [],
       "status": "PASS"
-    },
-    "tests/test_step_past_end.py": {
-      "failed": [
-        "tests/test_step_past_end.py::test_step_past_end"
-      ],
-      "status": "FAIL"
     },
     "tests/test_step_replay.py": {
       "failed": [],
@@ -148,13 +154,18 @@
       "status": "PASS"
     },
     "tests/test_ui_components.py": {
-      "failed": [
-        "tests/test_ui_components.py::TestCompareViewComponents::test_dataset_card_creation",
-        "tests/test_ui_components.py::TestFlipCard::test_flip_card_flip_action"
-      ],
-      "status": "FAIL"
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_verify_metrics.py": {
+      "failed": [],
+      "status": "PASS"
     },
     "tests/test_visualizer_replay.py": {
+      "failed": [],
+      "status": "PASS"
+    },
+    "tests/test_window_details.py": {
       "failed": [],
       "status": "PASS"
     },

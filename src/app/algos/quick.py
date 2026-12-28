@@ -39,14 +39,9 @@ def quick_sort(a: list[int]) -> Iterator[Step]:
         yield Step("compare", (low, mid))
         yield Step("compare", (mid, high))
         yield Step("compare", (low, high))
-        trio = sorted(
-            [
-                (a[low], low),
-                (a[mid], mid),
-                (a[high], high),
-            ]
-        )
-        _, pidx = trio[1]
+        low_first, mid_first, ends_ordered = a[low] <= a[mid], a[mid] <= a[high], a[low] <= a[high]
+        outer = high if low_first == ends_ordered else low
+        pidx = mid if low_first == mid_first else outer
         if pidx != high:
             left, right = a[pidx], a[high]
             yield Step("swap", (pidx, high), payload=(left, right))
@@ -55,7 +50,11 @@ def quick_sort(a: list[int]) -> Iterator[Step]:
         pivot_index = high
         pivot_val = a[pivot_index]
         yield Step("pivot", (pivot_index,))
-        if all(a[k] == pivot_val for k in range(low, high + 1)):
+        for k in range(low, high):
+            yield Step("compare", (k, pivot_index))
+            if a[k] != pivot_val:
+                break
+        else:  # all values are equal
             for k in range(low, high + 1):
                 yield Step("confirm", (k,))
             continue

@@ -105,7 +105,7 @@ def test_single_display_and_export_share_one_measurement(isolated, tmp_path, fps
     assert float(row["duration_visual_ms"]) == pytest.approx(viz.total_steps() * 1000 / fps)
     path = tmp_path / "single.csv"
     with patch("app.core.base.QFileDialog.getSaveFileName", return_value=(str(path), "")):
-        viz._on_benchmark()
+        viz.btn_benchmark.click()
     with path.open() as fh:
         assert list(csv.DictReader(fh)) == [{k: str(v) for k, v in row.items()}]
     viz.transport.reset()
@@ -143,7 +143,7 @@ def test_compare_separate_results_and_csv_even_if_one_trial_fails(isolated, tmp_
         patch.object(view, "_prompt_benchmark_path", return_value=target),
         patch.object(view, "_show_message"),
     ):
-        view._on_benchmark_clicked()
+        view.benchmark_button.click()
     with target.open() as fh:
         rows = list(csv.DictReader(fh))
     assert [r["context"] for r in rows] == ["left", "right"]
@@ -153,7 +153,7 @@ def test_compare_separate_results_and_csv_even_if_one_trial_fails(isolated, tmp_
     assert view._collect_benchmark_row(view._left, "left") is None
     right.algo_func = REGISTRY[right.title]
     view.prepare_dataset(list(DATA))
-    view._on_reset_clicked()
+    view.reset_button.click()
     assert all(v.get_last_run_benchmark_row() is None for v in (left, right))
     view.close()
 
@@ -179,7 +179,7 @@ def test_live_compare_clocks_with_matching_inputs(isolated):
     view.fps_slider.setValue(60)
     view.prepare_dataset(list(DATA))
     left, right = view._left.visualizer, view._right.visualizer
-    view._on_start_clicked()
+    view.start_button.click()
     rows = [wait_for_result(viz) for viz in (left, right)]
     for viz, row in zip((left, right), rows, strict=True):
         assert tuple(viz._initial_array) == DATA
@@ -212,7 +212,7 @@ def test_compare_uses_one_player_per_side_after_switch_and_reset(isolated):
             assert [
                 label for label in viz.stat_chips.findChildren(QLabel) if label.isVisible()
             ] == [viz.chip_cpu]
-        view._on_reset_clicked()
+        view.reset_button.click()
         for pane in (view.left_pane, view.right_pane):
             assert pane.step_index() == 0
             assert pane.logical_seconds() == 0

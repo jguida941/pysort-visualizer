@@ -701,7 +701,7 @@ def generate_stylesheet(theme: Theme) -> str:
     }}
 
     QLabel#compare_hint {{
-        color: {theme.text_muted};
+        color: {theme.text_secondary};
         font-size: {fs_xs}px;
         padding: 2px 0px;
         background: transparent;

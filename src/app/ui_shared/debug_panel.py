@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFormLayout, QLabel, QListWidget, QVBoxLayout, QWidget
+
+_RECENT_STEPS = 20
 
 
 class DebugPanel(QWidget):
@@ -19,7 +21,9 @@ class DebugPanel(QWidget):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         layout.addLayout(form)
-        layout.addStretch(1)
+        self.recent_list = QListWidget()
+        layout.addWidget(QLabel("Recent steps"))
+        layout.addWidget(self.recent_list, 1)
 
         self.step_label = QLabel("0 / ?")
         self.logical_label = QLabel("0.00 s")
@@ -60,6 +64,7 @@ class DebugPanel(QWidget):
     def _on_step(self, idx: int) -> None:
         total = self._total_steps()
         self.step_label.setText(f"{idx}/{total if total is not None else '?'}")
+        self._refresh_recent(idx)
         self._refresh_state()
 
     def _on_logical(self, seconds: float) -> None:
@@ -71,7 +76,7 @@ class DebugPanel(QWidget):
         self._refresh_state()
 
     def _on_finished(self) -> None:
-        self.state_label.setText("finished")
+        self._refresh_all()
 
     def _on_backpressure(self, payload: dict) -> None:
         active = bool(payload.get("active"))
@@ -85,7 +90,18 @@ class DebugPanel(QWidget):
         self.step_label.setText(f"{step_idx}/{total if total is not None else '?'}")
         self.logical_label.setText(f"{self._logical_seconds():.2f} s")
         self.wall_label.setText(f"{self._wall_seconds():.2f} s")
+        self._refresh_recent(step_idx)
         self._refresh_state()
+
+    def _refresh_recent(self, step_idx: int) -> None:
+        visualizer = getattr(self._pane, "visualizer", None)
+        if not hasattr(visualizer, "recent_steps"):
+            return
+        steps = visualizer.recent_steps(_RECENT_STEPS)
+        self.recent_list.clear()
+        for number, step in enumerate(steps, step_idx - len(steps) + 1):
+            self.recent_list.addItem(f"{number}: {step.op} {list(step.indices)}")
+        self.recent_list.scrollToBottom()
 
     def _refresh_state(self) -> None:
         if self._is_finished():

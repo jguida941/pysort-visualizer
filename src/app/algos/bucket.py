@@ -19,6 +19,7 @@ from app.core.step import Step
             "Stable when bucket sort uses a stable inner sort",
             "Ideal when data is uniformly distributed",
             "Falls back to the all-equal fast path without extra work",
+            "Comparisons inside a bucket are not counted: Python's own sort makes them",
         ),
     )
 )

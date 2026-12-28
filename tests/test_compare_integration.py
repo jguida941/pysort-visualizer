@@ -1,29 +1,17 @@
 """Integration tests for compare mode functionality."""
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtTest import QTest
+from unittest.mock import MagicMock, Mock, patch
 
-from app.algos.registry import REGISTRY, INFO, load_all_algorithms
-from app.ui_compare.controller import CompareController
-from app.ui_compare.window import CompareView
-from app.app import LauncherWindow
+import pytest
 from PyQt6.QtCore import QSettings
 
+from app.algos.registry import INFO, REGISTRY, load_all_algorithms
+from app.app import LauncherWindow
+from app.ui_compare.controller import CompareController
+from app.ui_compare.window import CompareView
 
 # Load algorithms for testing
 load_all_algorithms()
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    """Create a QApplication instance for testing."""
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    yield app
 
 
 @pytest.fixture
@@ -133,10 +121,10 @@ class TestCompareViewIntegration:
 
     def test_dataset_generation_and_application(self):
         """Test that dataset generation applies to both panes."""
-        from app.presets import generate_dataset
-
         # Test dataset generation
         import random
+
+        from app.presets import generate_dataset
         rng = random.Random(42)
         dataset = generate_dataset("reverse_sorted", 10, 1, 100, rng)
 
@@ -309,8 +297,9 @@ class TestDatasetHandling:
 
     def test_preset_generation(self):
         """Test preset dataset generation."""
-        from app.presets import get_presets, generate_dataset
         import random
+
+        from app.presets import generate_dataset, get_presets
 
         presets = get_presets()
         assert len(presets) > 0, "No presets available"
