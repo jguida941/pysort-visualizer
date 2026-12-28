@@ -4,7 +4,7 @@ Watch how 13 sorting algorithms rearrange the same numbers. This PyQt6 desktop a
 
 ## Demo
 
-Bubble Sort and Quick Sort each sort the same 16 values. The final comparison shows Bubble Sort on the left and Selection Sort on the right.
+Watch Bubble Sort swap neighboring bars and Quick Sort partition the array around a pivot. Then compare Bubble Sort and Selection Sort side by side.
 
 <p align="center">
   <a href="img/demo.mp4"><img src="img/demo.gif" width="720" alt="Bubble Sort, then Quick Sort, followed by Bubble Sort and Selection Sort side by side"></a>
