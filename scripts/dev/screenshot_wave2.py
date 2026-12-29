@@ -49,7 +49,7 @@ def main() -> None:
     app.setOrganizationDomain(APP_DOMAIN)
     app.setOrganizationName(ORG_NAME)
     app.setApplicationName(APP_NAME)
-    app.setApplicationVersion("1.1.0")
+    app.setApplicationVersion("1.2.0")
 
     settings = QSettings(ORG_NAME, APP_NAME)
     original = settings.value("ui/theme")

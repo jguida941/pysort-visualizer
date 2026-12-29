@@ -577,7 +577,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     set_app_identity(app)
     adopt_domain_settings()
-    app.setApplicationVersion("1.1.0")
+    app.setApplicationVersion("1.2.0")
     app.setWindowIcon(build_app_icon())
 
     settings = QSettings(ORG_NAME, APP_NAME)

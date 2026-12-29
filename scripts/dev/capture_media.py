@@ -388,7 +388,7 @@ def main() -> None:
     app.setOrganizationDomain(APP_DOMAIN)
     app.setOrganizationName(ORG_NAME)
     app.setApplicationName(APP_NAME)
-    app.setApplicationVersion("1.1.0")
+    app.setApplicationVersion("1.2.0")
 
     # Keep saved datasets, theme and playback speed out of the recording.
     # Explicit QSettings(org, app) ignores setDefaultFormat on macOS.
