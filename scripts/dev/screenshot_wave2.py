@@ -1,7 +1,7 @@
 """Offscreen screenshot helper for the Wave 2 redesign.
 
 Builds the launcher and the single/compare windows in both themes and saves
-``.png`` grabs to a directory (argv[1], default the scratchpad). Run with
+``.png`` grabs to a directory (argv[1], default ``build/screenshots``). Run with
 ``QT_QPA_PLATFORM=offscreen``. This backs a Wave 2 gate: every window must
 render in both themes, so any construction/grab failure is reported and the
 process exits non-zero rather than silently skipping.
@@ -23,10 +23,7 @@ from app.ui_shared.constants import APP_DOMAIN, APP_NAME, ORG_NAME
 from app.ui_shared.design_system import theme_for_settings
 from app.ui_shared.professional_theme import apply_app_theme
 
-_DEFAULT_DIR = Path(
-    "/private/tmp/claude-501/-Users-jguida941-Clones-pysort-visualizer/"
-    "33d33b9d-c6c2-4ceb-8313-64e6dd4cfc96/scratchpad"
-)
+_DEFAULT_DIR = Path(__file__).resolve().parents[2] / "build" / "screenshots"
 _THEMES = (("dark", "midnight"), ("high-contrast", "paper"))
 
 
