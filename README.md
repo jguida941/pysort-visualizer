@@ -37,10 +37,10 @@ The first time you start PySort, the launcher creates a virtual environment and 
 
 ## Documentation
 
-- [User guide](docs/usage.md) · Choose an input, control playback, and save results.
-- [Algorithm catalog](docs/algorithms.md) · See how each algorithm works and compare stability and complexity.
-- [Architecture](ARCHITECTURE.md) · Learn how PySort records and replays each step.
-- [Development](docs/development.md) · Set up a development environment, run tests, and collect metrics.
-- [Contributing](.github/CONTRIBUTING.md) — get maintainer approval on the issue before starting a patch.
+- [User guide](docs/usage.md): Choose an input, control playback, and save results.
+- [Algorithm catalog](docs/algorithms.md): See how each algorithm works and compare stability and complexity.
+- [Architecture](ARCHITECTURE.md): Learn how PySort records and replays each step.
+- [Development](docs/development.md): Set up a development environment, run tests, and collect metrics.
+- [Contributing](.github/CONTRIBUTING.md): get maintainer approval on the issue before starting a patch.
 
 [Educator Non-Commercial License](LICENSE.txt)
